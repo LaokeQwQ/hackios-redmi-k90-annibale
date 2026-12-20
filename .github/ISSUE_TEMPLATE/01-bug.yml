@@ -1,0 +1,70 @@
+name: 故障反馈
+description: 报告启动、关机、连接、显示或其他功能异常。
+title: "[故障] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里是 **LaokeQwQ 独立维护分支**，不是上游问题区。每个问题请单独提交一份反馈。
+        反馈会公开。只写已经观察到的现象，不必再次刷机、格式化、切槽或触发崩溃。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 主要影响哪个功能？
+      options:
+        - 启动、关机或系统切换
+        - 触摸、按键或截图
+        - Wi-Fi、蓝牙或蜂窝网络
+        - 图形、相机或音视频
+        - 传感器、定位或亮度
+        - 充电、发热或续航
+        - 安装、更新或数据卷
+        - 应用或其他功能
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 使用的版本和来源
+      description: 写明分支、版本号或短提交号。使用自编译版本时，请注明是否另加补丁。
+      placeholder: "例如：上游 v0.3.4，或 LaokeQwQ/main + 短提交号"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 机型与系统版本
+      description: 只填机型、标称容量、HyperOS 与 iOS 版本，不要填设备唯一标识。
+      placeholder: "例如：REDMI K90，512 GB，HyperOS 版本，iOS 版本"
+  - type: textarea
+    id: observed
+    attributes:
+      label: 当时做了什么，实际发生了什么？
+      description: 写明操作顺序、屏幕最后的提示和发生频率。涉及关机或切换系统时，请注明是否接着充电器或电脑。
+      placeholder: |
+        操作前的状态：
+        操作步骤：
+        实际结果：
+        发生频率：
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      placeholder: "例如：关机后保持关机，直到手动按电源键。"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 补充线索（可选）
+      description: 可附公开的关联问题链接或几行已脱敏的错误提示。不要附完整日志、截图原件、备份、镜像或应用包。
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 公开前检查
+      options:
+        - label: 已移除账号、序列号、IMEI、网络名称、地址、密码、密钥及其他个人信息。
+          required: true

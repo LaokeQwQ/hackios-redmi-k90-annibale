@@ -1,0 +1,38 @@
+name: 功能建议
+description: 提出新功能或改进当前体验。
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是 **LaokeQwQ 独立维护分支** 的公开问题区。请先搜索已有问题，避免重复提交。
+        请勿附上包含账号、设备标识、网络信息或密钥的内容。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 建议类型
+      options:
+        - 新增功能
+        - 改善现有体验
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 你在什么场景遇到了问题？
+      description: 请说明当前行为或使用上的不便。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望怎样改进？
+      description: 可以举一个具体例子，说明如何判断改动达到了目标。
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: 参考资料（可选）
+      description: 上游已有讨论时，请附完整公开链接，本分支的 Issue 编号与上游不同。

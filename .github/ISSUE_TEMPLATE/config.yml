@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 已知问题与准备工作
+    url: https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/blob/main/docs/user-guide.md#14-已知问题
+    about: 先核对版本和适用范围，无需为反馈重新安装。
+  - name: 备份与恢复说明
+    url: https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/blob/main/docs/backup/README.md
+    about: 如果设备出现异常，请先停止写入并核对备份。

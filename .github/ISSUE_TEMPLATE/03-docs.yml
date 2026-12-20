@@ -1,0 +1,29 @@
+name: 文档勘误
+description: 指出过期说明、失效链接或容易误解的步骤。
+title: "[文档] "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请只填写公开的文档内容，不要粘贴含有个人信息的终端记录。
+        如果操作说明可能导致数据丢失，请先停止操作，不要为验证而执行。
+  - type: input
+    id: page
+    attributes:
+      label: 文档链接或仓库相对路径
+      placeholder: "例如：docs/user-guide.md 第 2 节"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 哪句话或哪个链接有问题？
+      description: 引用必要的原文，并说明哪里过期、错误或不清楚。
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 建议改法（可选）
+      description: 如有适用的版本、公开依据或替代链接，可一并提供。
