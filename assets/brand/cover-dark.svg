@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1440 400" width="1440" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">HackiOS K90 — Annibale Dual Boot</title>
+  <desc id="desc">两条曲线组成字母 K，紫色和青色的双屏插画对应两套系统。</desc>
+  <defs>
+    <linearGradient id="space" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#293254"/><stop offset="1" stop-color="#0B1028"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="55" y1="181" x2="175" y2="50" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4DA3FF"/><stop offset=".48" stop-color="#4BDDF6"/><stop offset="1" stop-color="#80FBD1"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="107" y1="43" x2="126" y2="206" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8998FF"/><stop offset=".36" stop-color="#6350E9"/><stop offset=".47" stop-color="#35289F"/><stop offset=".66" stop-color="#8966F9"/><stop offset="1" stop-color="#CCA5FF"/>
+    </linearGradient>
+    <linearGradient id="back" x1=".03" y1=".12" x2="1" y2=".45">
+      <stop stop-color="#10152C"/><stop offset=".6" stop-color="#171D3C"/><stop offset="1" stop-color="#303578"/>
+    </linearGradient>
+    <linearGradient id="model" x1="610" y1="30" x2="870" y2="90" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9DA4FF"/><stop offset="1" stop-color="#62E6FC"/>
+    </linearGradient>
+    <clipPath id="bounds"><rect width="1440" height="400" rx="40"/></clipPath>
+    <linearGradient id="frame" x1="0" x2="1" y1=".15" y2=".6">
+      <stop stop-color="#4F5670"/><stop offset=".04" stop-color="#F0F5FF"/><stop offset=".08" stop-color="#8F98B0"/><stop offset=".42" stop-color="#BEC4D6"/><stop offset=".78" stop-color="#656883"/><stop offset=".89" stop-color="#D2DBE8"/><stop offset="1" stop-color="#45485F"/>
+    </linearGradient>
+    <linearGradient id="lav" x1="0" x2=".95" y1="0" y2=".45">
+      <stop stop-color="#EEE4FF"/><stop offset=".55" stop-color="#AE92FD"/><stop offset="1" stop-color="#6451E9"/>
+    </linearGradient>
+    <linearGradient id="iris" x1=".1" x2=".95" y1=".1" y2="1">
+      <stop stop-color="#B387FF"/><stop offset=".31" stop-color="#7953E9"/><stop offset=".55" stop-color="#4329CA"/><stop offset="1" stop-color="#2B1D7B"/>
+    </linearGradient>
+    <linearGradient id="violet" x1="0" x2="1" y1="0" y2=".5">
+      <stop stop-color="#4F35E8"/><stop offset=".5" stop-color="#7656FC"/><stop offset="1" stop-color="#CBB8FF"/>
+    </linearGradient>
+    <linearGradient id="mint" x1=".1" x2="1" y1="0" y2=".68">
+      <stop stop-color="#C6FFE8"/><stop offset=".57" stop-color="#58F1CF"/><stop offset="1" stop-color="#199EDA"/>
+    </linearGradient>
+    <linearGradient id="azure" x1="0" x2=".95" y1=".1" y2=".55">
+      <stop stop-color="#55DBFF"/><stop offset=".38" stop-color="#2480F6"/><stop offset=".82" stop-color="#2333B3"/><stop offset="1" stop-color="#152465"/>
+    </linearGradient>
+    <linearGradient id="tide" x1=".1" x2="1" y1="0" y2=".75">
+      <stop stop-color="#2054CC"/><stop offset=".37" stop-color="#218CF8"/><stop offset=".72" stop-color="#3ADDEF"/><stop offset="1" stop-color="#B3FFF4"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="0" x2=".95" y1=".1" y2=".75">
+      <stop stop-color="white" stop-opacity=".85"/><stop offset="1" stop-color="white" stop-opacity=".03"/>
+    </linearGradient>
+    <clipPath id="screen"><rect x="11" y="11" width="264" height="563" rx="35"/></clipPath>
+    <filter id="shade" x="-.6" y="-.4" width="2.2" height="2">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <g id="shell">
+      <rect x="-6" y="17" width="290" height="582" rx="49" fill="#060C3C" opacity=".38" filter="url(#shade)"/>
+      <rect x="283" y="115" width="6" height="83" rx="3" fill="url(#frame)"/>
+      <rect x="283" y="220" width="6" height="51" rx="3" fill="url(#frame)"/>
+      <rect x=".6" y=".6" width="284.8" height="583.8" rx="45" fill="url(#frame)" stroke="#40445B" stroke-width="1.2"/>
+      <rect x="3.7" y="3.7" width="278.6" height="577.6" rx="42" fill="#080C18" stroke="#1B2034" stroke-width="1.4"/>
+    </g>
+    <g id="camera">
+      <circle cx="143" cy="27.5" r="6.8" fill="#070C1B"/><circle cx="143" cy="27.5" r="4.3" fill="#14182C"/>
+      <circle cx="143" cy="27.5" r="2.8" fill="#010414"/><circle cx="142" cy="26.4" r="1.2" fill="#354566"/>
+    </g>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <path fill="url(#back)" d="M0 0H1440V400H0Z"/>
+    <g stroke="#ACCEFF" opacity=".12" fill="none" stroke-width="1.8">
+      <circle cx="1290" cy="276" r="348"/><circle cx="1290" cy="276" r="314"/><circle cx="1290" cy="276" r="280"/>
+    </g>
+    <g transform="translate(58 96) scale(.8125)" stroke="#3B4366" stroke-width="1.6">
+      <path fill="url(#space)" d="M128 4C185 4 212 4 232 24S252 71 252 128S252 212 232 232S185 252 128 252S44 252 24 232S4 185 4 128S4 44 24 24S71 4 128 4Z"/>
+      <g fill="none" stroke-width="42" stroke-linecap="round">
+        <path stroke="url(#sky)" d="M68 63V87C68 127 141 109 173 169L187 193"/>
+        <path stroke="url(#sea)" d="M68 193V165C68 139 81 126 116 116S166 87 185 63"/>
+      </g>
+    </g>
+    <g transform="translate(306 137) scale(.625)" fill="#F5F7FF">
+    <!-- Custom lettering: HackiOS -->
+    <path d="M0 0H20V39H61V0H81V100H61V57H20V100H0Z"/>
+    <path fill-rule="evenodd" d="M128 24C139 24 147 28 152 36V26H171V100H152V90C147 98 139 102 128 102C108 102 93 86 93 63S108 24 128 24ZM132 41C120 41 112 50 112 63S120 85 132 85S152 76 152 63S144 41 132 41Z"/>
+    <path d="M255 49L237 54C235 46 229 41 221 41C209 41 201 50 201 63S209 85 221 85C230 85 235 80 238 72L256 77C251 93 238 102 221 102C198 102 182 86 182 63S198 24 221 24C238 24 251 33 255 49Z"/>
+    <path d="M266-4H285V55L312 26H336L306 57L338 100H315L293 70L285 78V100H266Z"/>
+    <circle cx="356" cy="3" r="11.5"/>
+    <path d="M346.5 26H365.5V100H346.5Z"/>
+    <path fill-rule="evenodd" d="M429-2C459-2 480 20 480 50S459 102 429 102S378 80 378 50S399-2 429-2ZM429 16C411 16 398.5 30 398.5 50S411 84 429 84S459.5 70 459.5 50S447 16 429 16Z"/>
+    <path d="M488 72L507 67C509 79 517 85 531 85C542 85 549 81 549 73C549 65 541 63 526 59C505 54 491 47 491 28C491 10 506-2 528-2C550-2 563 9 567 26L548 31C546 21 539 15 527 15C518 15 511 19 511 26C511 34 518 36 535 40C555 45 569 52 569 71C569 91 553 102 530 102C506 102 492 91 488 72Z"/>
+    <!-- K90 -->
+    <g fill="url(#model)">
+      <path d="M611 0H631V45L670 0H695L654 46L697 100H672L640 60L631 70V100H611Z"/>
+      <path fill-rule="evenodd" d="M714 100L739 65C736 66 734 67 730 67C712 67 698 53 698 34C698 13 714-2 737-2S776 13 776 34C776 45 772 53 764 65L740 100ZM737 15C726 15 718 23 718 34S726 53 737 53S756 45 756 34S748 15 737 15Z"/>
+      <path fill-rule="evenodd" d="M826-2C852-2 867 18 867 50S852 102 826 102S785 82 785 50S800-2 826-2ZM826 16C813 16 805 28 805 50S813 84 826 84S847 72 847 50S839 16 826 16Z"/>
+    </g>
+    </g>
+    <g transform="translate(309 238) scale(1.295)" stroke="#B6C5EB">
+      <g fill="none" stroke-width="2.16" stroke-linejoin="round" stroke-linecap="square">
+        <path transform="translate(0 0)" d="M0 16L6 0H7L13 16M2.5 10H10.5"/>
+        <path transform="translate(23 0)" d="M0 16V0H.6L12 16V0"/>
+        <path transform="translate(46 0)" d="M0 16V0H.6L12 16V0"/>
+        <path transform="translate(69 0)" d="M2 0H10M6 0V16M2 16H10"/>
+        <path transform="translate(92 0)" d="M0 16V0H6.5C13 0 13 7.7 6.5 7.7H0H7C14 7.7 14 16 7 16Z"/>
+        <path transform="translate(115 0)" d="M0 16L6 0H7L13 16M2.5 10H10.5"/>
+        <path transform="translate(138 0)" d="M1 0V16H12"/>
+        <path transform="translate(161 0)" d="M11 0H1V16H11M1 7.7H10"/>
+        <path transform="translate(227 0)" d="M0 16V0H4C9 0 12 3 12 8S9 16 4 16Z"/>
+        <path transform="translate(250 0)" d="M0 0V10C0 18.5 12 18.5 12 10V0"/>
+        <path transform="translate(273 0)" d="M0 16L6 0H7L13 16M2.5 10H10.5"/>
+        <path transform="translate(296 0)" d="M1 0V16H12"/>
+        <path transform="translate(334 0)" d="M0 16V0H6.5C13 0 13 7.7 6.5 7.7H0H7C14 7.7 14 16 7 16Z"/>
+        <path transform="translate(357 0)" d="M6 0C15.2 0 15.2 16 6 16S-3.2 0 6 0Z"/>
+        <path transform="translate(380 0)" d="M6 0C15.2 0 15.2 16 6 16S-3.2 0 6 0Z"/>
+        <path transform="translate(403 0)" d="M0 0H12M6 0V16"/>
+        <path d="M186 8H208" stroke-width="2"/>
+      </g>
+    </g>
+    <g transform="translate(919 154) rotate(-17)">
+      <use xlink:href="#shell"/>
+      <g clip-path="url(#screen)">
+        <path fill="url(#lav)" d="M0 0H286V585H0Z"/>
+        <path fill="url(#iris)" d="M-5 137C59 100 118 130 164 83C197 50 193 36 217 0H286V585H-5Z"/>
+        <path fill="url(#violet)" d="M-5 275C66 295 165 211 115 131C72 60 163-2 176-8H278C175 84 300 227 131 385L-5 438Z"/>
+        <path fill="none" stroke="url(#glint)" stroke-width="1.5" d="M-5 275C66 295 165 211 115 131C72 60 163-2 176-8"/>
+        <path fill="url(#lav)" d="M-5 370C104 349 139 270 145 200C151 119 231 63 286 94V585H-5Z"/>
+      </g>
+      <use xlink:href="#camera"/>
+    </g>
+    <g transform="translate(1123 38) rotate(14)">
+      <use xlink:href="#shell"/>
+      <g clip-path="url(#screen)">
+        <path fill="url(#mint)" d="M0 0H286V585H0Z"/>
+        <path fill="url(#tide)" d="M0 73C64 112 125 70 177 126C216 168 233 218 286 199V585H0Z"/>
+        <path fill="url(#azure)" d="M-5 175C50 210 119 161 141 111C164 59 210 37 286 32V585H-5Z"/>
+        <path fill="url(#tide)" d="M286 395C216 425 164 334 187 225C209 125 298 69 238-18H173C241 71 50 128 65 270C73 345 118 438 286 510Z"/>
+        <path fill="none" stroke="url(#glint)" stroke-width="1.7" d="M173-18C241 71 50 128 65 270C73 345 118 438 286 510"/>
+        <path fill="url(#mint)" d="M-9 339C64 374 148 311 190 259C233 208 253 209 286 207V585H-9Z"/>
+        <path fill="none" stroke="url(#glint)" stroke-width="1.6" d="M-9 339C64 374 148 311 190 259C233 208 253 209 286 207"/>
+      </g>
+      <use xlink:href="#camera"/>
+    </g>
+  </g>
+</svg>

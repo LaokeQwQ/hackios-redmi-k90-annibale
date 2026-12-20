@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" width="256" height="256">
+  <title id="title">HackiOS K90</title>
+  <defs>
+    <linearGradient id="space" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#293254"/><stop offset="1" stop-color="#0B1028"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="55" y1="181" x2="175" y2="50" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4DA3FF"/><stop offset=".48" stop-color="#4BDDF6"/><stop offset="1" stop-color="#80FBD1"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="107" y1="43" x2="126" y2="206" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8998FF"/><stop offset=".36" stop-color="#6350E9"/><stop offset=".47" stop-color="#35289F"/><stop offset=".66" stop-color="#8966F9"/><stop offset="1" stop-color="#CCA5FF"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <path fill="url(#space)" d="M128 4C185 4 212 4 232 24S252 71 252 128S252 212 232 232S185 252 128 252S44 252 24 232S4 185 4 128S4 44 24 24S71 4 128 4Z"/>
+    <g fill="none" stroke-width="42" stroke-linecap="round">
+      <path stroke="url(#sky)" d="M68 63V87C68 127 141 109 173 169L187 193"/>
+      <path stroke="url(#sea)" d="M68 193V165C68 139 81 126 116 116S166 87 185 63"/>
+    </g>
+  </g>
+</svg>
