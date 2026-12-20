@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Verify ENG-19 third-party license, provenance and submodule commit checks in build-release.py."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("build_release", HERE / "build-release.py")
+BR = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(BR)
+
+
+class BuildReleaseProvenanceTest(unittest.TestCase):
+    def test_licenses_exist_and_include_trollstore(self):
+        self.assertIn("TrollStore.LICENSE", BR.LICENSES)
+        self.assertIn("qualcomm-gpu-firmware.NOTICE.txt", BR.LICENSES)
+        for name, path in BR.LICENSES.items():
+            self.assertTrue(path.is_file(), f"missing license file for {name}: {path}")
+
+    def test_sources_includes_trollstore(self):
+        commits = BR.sources(allow_dirty=True)
+        for repo in ("workspace", "hackios-xnu-kernel", "hackios-xnu-userland", "TrollStore"):
+            self.assertIn(repo, commits)
+            self.assertTrue(len(commits[repo]) >= 40, f"bad commit hash for {repo}: {commits[repo]}")
+
+    def test_third_party_provenance_and_firmware_disjoint(self):
+        self.assertTrue(set(BR.VENDOR_FIRMWARE).isdisjoint(BR.RELEASE_FIRMWARE))
+        prov = BR.THIRD_PARTY_PROVENANCE
+        for key in (
+            "hackios-xnu-kernel/prebuilt/uefi/mkbootimg.py",
+            "hackios-xnu-kernel/prebuilt/avb/avbtool.py",
+            "TrollStore",
+            "qualcomm-gpu-firmware",
+            "apfs-tool",
+            "vendor-firmware-local-extract",
+        ):
+            self.assertIn(key, prov)
+        self.assertEqual(set(prov["apfs-tool"]["files"]), set(BR.APFS_TOOLS))
+        self.assertEqual(set(prov["vendor-firmware-local-extract"]["files"]), set(BR.VENDOR_FIRMWARE))
+        for item in prov.values():
+            for field in ("license_file", "notice_file"):
+                if field in item:
+                    fname = Path(item[field]).name
+                    self.assertIn(fname, BR.LICENSES)
+
+    def test_loader_version_reads_the_menu_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            efi = Path(tmp) / "loader-phone.efi"
+            efi.write_bytes(b"MZ\0\0" + b"x" * 64 + b"XNULOADER-VERSION:v0.2.6\0" + b"\0" * 16)
+            self.assertEqual(BR.loader_version(efi), "v0.2.6")
+            efi.write_bytes(b"MZ" + b"XNULOADER-VERSION:af7b884730f8-dirty\0")
+            self.assertEqual(BR.loader_version(efi), "af7b884730f8-dirty")
+            efi.write_bytes(b"MZ" + b"build-id af7b884730f8dddd257ab4473203778f8537d3da\0")
+            self.assertIsNone(BR.loader_version(efi))
+
+    def test_app_pack_rejects_previous_source_and_mixed_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp)
+            packed = checkout / "packed"
+
+            def fixture(path, body):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+                return path
+
+            app = fixture(packed / "root/lib/libannibale-app.dylib", b"previous dylib")
+            config = fixture(packed / "root/etc/inject.conf",
+                             b"/annibale/lib/libannibale-app.dylib systemstatusd\n")
+            image = fixture(packed / "root.apfs", b"previous packed image fixture")
+            input26 = fixture(packed / "root/bin/input26-service", b"previous input service")
+            annsh = fixture(packed / "root/bin/annsh", b"command mailbox")
+            package = fixture(checkout / "tools/k90auto/package.py", b"package source")
+            video = fixture(checkout / "tools/k90auto/package_video.py", b"video plugin build")
+            sources = {f"userland/src/inject/{name}": fixture(
+                checkout / "hackios-xnu-userland/userland/src/inject" / name, name.encode())
+                for name in ("inject_app.c", "inject_app_network.inc")}
+            for name in ("input26_service.c", "input26_service.entitlements"):
+                rel = f"userland/src/services/{name}"
+                sources[rel] = fixture(checkout / "hackios-xnu-userland" / rel, name.encode())
+            annsh_src = "userland/src/apps/annsh.c"
+            sources[annsh_src] = fixture(checkout / "hackios-xnu-userland" / annsh_src, b"command mailbox source")
+            builder = "userland/compile_targets.py"
+            sources[builder] = fixture(checkout / "hackios-xnu-userland" / builder, b"input service target")
+            manifest = packed / "manifest.json"
+
+            def record():
+                manifest.write_text(json.dumps({
+                    "root_sha256": BR.digest(image),
+                    "app_dylib_sha256": BR.digest(app),
+                    "input26_sha256": BR.digest(input26),
+                    "annsh_sha256": BR.digest(annsh),
+                    "inject_conf_sha256": BR.digest(config),
+                    "package_script_sha256": BR.digest(package),
+                    "package_video_sha256": BR.digest(video),
+                    "sources": {name: BR.digest(path) for name, path in sources.items()},
+                }))
+
+            record()
+            BR.verify_app_pack(packed, checkout)
+            app_net = sources["userland/src/inject/inject_app_network.inc"]
+            app_net.write_bytes(b"current network hook source")
+            # Old root and root image still agree; the previous release root check accepts it.
+            BR.verify_release_root(packed / "root")
+            with self.assertRaisesRegex(SystemExit, "inject_app_network.inc"):
+                BR.verify_app_pack(packed, checkout)
+
+            app.write_bytes(b"current dylib")
+            image.write_bytes(b"current packed image fixture")
+            record()
+            BR.verify_app_pack(packed, checkout)
+            for path in (app, config, image, package, video, input26, annsh, sources[annsh_src],
+                         sources[builder], sources["userland/src/services/input26_service.c"],
+                         sources["userland/src/services/input26_service.entitlements"]):
+                with self.subTest(path=path.name):
+                    original = path.read_bytes()
+                    path.write_bytes(b"stale input")
+                    with self.assertRaisesRegex(SystemExit, "differs from the app pack record"):
+                        BR.verify_app_pack(packed, checkout)
+                    path.write_bytes(original)
+            valid = json.loads(manifest.read_text())
+            for broken, message in (
+                ("{", "unreadable pack manifest"),
+                ("null", "invalid app pack manifest"),
+                (json.dumps({**valid, "openh264_archive_sha256": "a" * 64}), "experimental OpenH264 pack"),
+                (json.dumps({**valid, "sources": []}), "invalid app pack manifest"),
+                (json.dumps({**valid, "root_sha256": 123}), "invalid SHA-256 for root_sha256"),
+                (json.dumps({**valid, "sources": {}}), "invalid SHA-256 for userland/src/inject/inject_app.c"),
+            ):
+                with self.subTest(broken=message):
+                    manifest.write_text(broken)
+                    with self.assertRaisesRegex(SystemExit, message):
+                        BR.verify_app_pack(packed, checkout)
+            manifest.unlink()
+            with self.assertRaisesRegex(SystemExit, "unreadable pack manifest"):
+                BR.verify_app_pack(packed, checkout)
+
+    def test_verify_release_root_strips_ax_and_keeps_statusbar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lib").mkdir()
+            (root / "etc").mkdir()
+            (root / "lib/libannibale-statusbar.dylib").write_bytes(b"sb")
+            (root / "etc/inject.conf").write_text("/annibale/lib/libannibale-statusbar.dylib SpringBoard\n")
+            BR.verify_release_root(root)
+
+            (root / "lib/libannibale-ax.dylib").write_bytes(b"ax")
+            with self.assertRaises(SystemExit):
+                BR.verify_release_root(root)
+            (root / "lib/libannibale-ax.dylib").unlink()
+
+            (root / "etc/inject.conf").write_text("/annibale/lib/libannibale-ax.dylib SpringBoard\n")
+            with self.assertRaises(SystemExit):
+                BR.verify_release_root(root)
+
+            (root / "etc/inject.conf").write_text("/annibale/lib/libannibale-statusbar.dylib " + ("A" * 4096) + "\n")
+            with self.assertRaises(SystemExit):
+                BR.verify_release_root(root)
+
+    def test_boot_defaults_header_bundled_for_mkstandalone(self):
+        # assemble.py runs mkstandalone.py from the release tree, which reads this header there
+        spec = importlib.util.spec_from_file_location("mkstandalone", BR.K / "xnuloader/mkstandalone.py")
+        mk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mk)
+        header = mk.BOOT_DEFAULTS_HEADER.relative_to(BR.REPO.resolve()).as_posix()
+        self.assertIn(header, BR.BUNDLED_TOOLS)
+        for rel in BR.BUNDLED_TOOLS:
+            self.assertTrue((BR.REPO / rel).exists(), f"bundled file missing: {rel}")
+
+    def test_commcenter_bundled_tool_and_refused_in_bundle_root(self):
+        self.assertIn("hackios-xnu-userland/userland/mkcommcenter.py", BR.BUNDLED_TOOLS)
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp)
+            (bundle / "root/lib").mkdir(parents=True)
+            (bundle / "root/lib/CommCenter").write_bytes(b"apple-binary")
+            with self.assertRaisesRegex(SystemExit, "commcenter recipe"):
+                BR.private(bundle)
+
+
+if __name__ == "__main__":
+    unittest.main()

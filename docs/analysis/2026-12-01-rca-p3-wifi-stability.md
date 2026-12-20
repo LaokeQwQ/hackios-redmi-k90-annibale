@@ -1,0 +1,173 @@
+# P3 Wi-Fi 长稳根因排查（2026-12-01）
+
+跟进：docs/backlog/platform.md P3。日期：2026-12-01。适用版本：分支 k90-port 当前工作树。分析范围：只读静态源码与既有真机记录复核。逐条出处见 `out/rca-2026-12-01/p3/notes.md`（P3 已确认 16、推测 4、缺口 4）。
+
+## 1. 结论（部分定因：短路径已闭合，长稳残余风险集中在底层 station 能力简化）
+
+Wi-Fi 图标灰与显式 leave 后自动重连已修复并验收；剩余长时间连接与高干扰稳定性尚无已复现根因。静态上最可疑的是 roaming 缺失、beacon-loss/connection-loss 不上报、非自愿断链依赖 wifid 自愈，以及 旧版的固定链路指标。噪声和信噪比已接入信道调查结果，发送速率取自关联对端的固件统计。
+
+## 2. 现象与已有记录
+
+- 控制中心关开 Wi-Fi 图标灰（`tgl33`）以及 `cwjoin`/`sets 22 leave` 后自动重连（`b5r73`）均已验证通过；当前仅余长时间连接与高干扰环境稳定性按需观察。
+- 图标灰的根因已定为内核代办 standing join 与 wifid 枚举时机错位；修复是在 power-on 且 standing join 会排队时延迟 POWER(1) 事件。
+- `b5r73` 中 `cwjoin` 退出 0、无 `-3905`、无 `kev_post_msg` 错误；显式 leave 后约 6 秒由 wifid 以 `lastJoinReason:Auto` 自动扫描并重连。
+- 扫描队列容量为 8，扫描请求按 FIFO 逐个执行；既有 `tgl14` 记录说明修复后 type-1 与 type-2 扫描都能真实执行。
+
+## 3. 根因与证据链（已确认）
+
+- 当前源码保留 `power_report_pending` 修复：power-on 成功、原先未关联、standing 存在且无排队 join 时延迟上报并排 standing join；join 完成后先补发 POWER(1)，再发 JOIN_DONE 与 LINK(1)。
+- power-off 会取消该挂起，leave 时补发（`annibale_sta.c:203-217`、`239-249`、`372-376`、`447-456`）。
+- POWER 与 LINK 事件不再是空载荷；LINK up 填 SSID、BSSID、RSSI、SNR、noise，LINK down 留空 SSID/BSSID。`sets 564` 在已经关联时也补发 SSID、BSSID、LINK 与 LQM。
+- `EVENT_ASSOC_DONE` 带 `join_result` 与 `flags=1`；`join_result` 初始为 `0xffff`，set-join 时复位并记录请求时刻。
+- 内核事件补丁已进入 series，`kev_post_msg()` 对超过 MLEN 的消息改用 `m_getcl`；批 23 已把原静默丢包定位到 500 B `EVENT_ASSOC_DONE` 与 512 B LQM 的 `EMSGSIZE`。
+- 显式 leave 走 `boundary_leave()`，只离开当前网络并清零 `last_error`；`annibale_sta` 收到 leave 后只发 LINK(0)，后续恢复是 wifid 自己扫描与 auto-join。
+- AP deauthenticate/disassociate 时驱动清 joined、下调链路并以 `ECONNRESET` 调 `lx_os_station_lost()`；事件层把非 0/1 状态编码为 involuntary、reason 4，并清空 SSID/BSSID。
+- `annibale_sta_lost()` 本身只上报事件，不排 standing join，也不直接重试；standing join 只在启动装载、power-on、驱动重新 attach 与 join 失败 fallback 四条路径自动排队。
+- 驱动层 beacon-loss 与 connection-loss 回调目前只打印一行，不清 joined、不下调链路、不调用 `lx_os_station_lost()`；`ieee80211_restart_hw()` 为空。
+- join 前从已听到结果中选信号最强者，必要时定向扫三次；关联后没有看到按信号劣化重新选择同 SSID 另一 BSSID 的路径，文件头也列出 roaming 未实现。
+- 已关联 RATE 的修复和验证见第 13 节。RSSI 来自驱动状态，缺失时的部分接口回报 −55。噪声和信噪比现使用同信道的固件读数，见第 12 节。
+- 原实现扫描队列满时丢弃最早的排队请求。现行实现向新请求返回 `EBUSY`，保留队列及结果读取位置。
+- 关联重试现与离开和电源请求共用站点锁，等待期间可被新请求唤醒。实现与回归见第 11 节。
+
+## 4. 推测
+
+- 长稳主要残余风险集中在底层 station 能力简化；POWER/ASSOC_DONE 事件修复缺失已排除。真机判据是受控非自愿断链后是否出现 involuntary LINK down 与 wifid auto-join。
+- 高干扰下即使 wifid 能 auto-join，固件噪声和派生信噪比已可查询。这些指标与弱信号下漫游决策的关系尚未验证。
+- 扫描队列满时，23G90 的 wifid 在收到 `EBUSY` 后有延时重试分支。宿主回归填满八个槽并发出第九个请求，旧实现先完成第 2 项，修复后第九项返回忙。腾出一格后重试，共完成 9 项。真机已启动该版本，队列满载仍需按实际使用观测。
+- `annibale_sta_lost()` 不自动重排 standing join 符合避免内核代办关联的方向，但前提是 wifid 已正确学习关联状态并能处理 involuntary LINK down；该前提未在 AP 主动踢线场景验证。
+
+## 5. 已排除的原因
+
+- POWER(1) 与 standing join 的枚举时序错位：已作为图标灰根因修复，`tgl33` 通过。
+- POWER、ASSOC_DONE、LINK 关键事件空载荷或 mbuf 长度导致的静默丢包：已修复并验收。
+- 显式 leave 后不能自动重连：`b5r73` 已由 wifid auto-join 实测恢复。
+
+## 6. 修复方向
+
+按 802.11 与 Apple80211 原生语义补齐底层 station 能力：beacon-loss/connection-loss 应清理链路并上报 involuntary LINK down，漫游应按真实链路质量选择 BSSID，队列满载和等待期间改变连接状态仍需自然使用中的真机记录。不能用内核无条件代办重连或填写固定质量值掩盖断链。
+
+## 7. 缺口与所需条件
+
+- p22r0 与 p22r1 的观察窗约为 58、65 分钟，覆盖同一环境内维持连接的场景。缺少高干扰、跨 AP 漫游与日常多日运行的样本。
+- 没有 AP 主动 deauthenticate/disassociate、AP 重启、弱信号或同 SSID 多 AP 场景下的自动重连证据。
+- 发送速率已按当前关联发布，高干扰和漫游判据仍待验。
+- 扫描队列溢出、join 重试并发读、驱动重新 attach 后 standing join 三条低概率路径没有真机覆盖。
+
+## 8. 扫描超时与取消
+
+宿主复现了两处独立问题：定时工作在转入运行队列期间可漏掉同步取消；ath12k 持 `wiphy` 同步取消时，旧超时回调又等待同一把锁。队列修复使转移和取消使用同一锁；驱动补丁让定时回调只投递 `wiphy_work`，实际扫描终止由持 `wiphy` 的工作执行。两份改动需一并使用。通用同步取消及失联回调的语义不变。
+
+隔离 A/B 使用同一内核构建配置和根卷，链接时只换 WLAN 对象。真机两臂的扫描请求均成功，分别返回 18 和 16 项，且命令后观测到驱动报告 `completed type=2 reason=0`。未触发取消或超时；两臂均未执行主动离开网络，重新关联未验收。候选保持运行，未见 GPU 停提或 SpringBoard 更替。
+
+宿主复现了扫描处于 `RUNNING`、固件报告 `CANCELLED` 或 `TIMEDOUT` 却被上报为成功完成的问题。ath12k 保留这两种状态后，宿主回归通过；ARM64 XNU 整核链接也已通过，详细链接日志和最终强符号均确认使用了新驱动对象。
+
+真机验收需在同一笔扫描中对应固件的 `CANCELLED` 或 `TIMEDOUT`、驱动仅一次 `aborted` 上报，以及回到 `IDLE`。随后核对下一笔扫描独立成功。此前普通扫描的 A/B 未覆盖这些条件。
+
+## 9. 轮次与产物
+
+P3 只适合观察型轮次：第 1 轮保持当前网络长时间连接并周期记录 link state、RSSI、lastJoinReason、deauth/disassociate、扫描次数、DHCP/默认路由与重连；第 2 轮只制造一次受控非自愿断链；第 3 轮只改变弱信号/高干扰射频环境。AP 重启或环境改动需用户同意。产物为 `out/rca-2026-12-01/p3/notes.md` P3 节与本文档。复核记录：`lx_80211.c:445-455` 两个回调仅打印逐字核对一致，路径位于 `hackios-xnu-kernel/wifi/`。队列满载现已向新请求返回 `EBUSY`，见第 4 节。
+
+## 10. P13 静默载荷的 Wi-Fi 连通性
+
+12 月 4 日，旧 P13 静默载荷启用 `pcie=10`。MHI 和 WLAN 固件就绪，内核创建 `en0`。载荷缺少设备出厂 Wi-Fi 地址，驱动拒绝创建 station。日志同时记录 `firmware-2.bin` 返回 `ENOENT` 和固件就绪。
+
+对照保持内核、辅助盘、启动卷和其他启动参数相同，只在启动参数中补入设备的出厂 Wi-Fi 地址。恢复轮完成扫描和关联，`en0` 为 active，经 DHCP 获取 IPv4 地址，默认路由走 `en0`。
+
+同一开机以 `modem=0` 运行。随包 `net_test` 在 12 秒限时内解析 `example.com`，HTTPS 返回 HTTP 200，退出码为 0。默认路由与 Reachability 结果确认流量走 Wi-Fi。
+
+## 11. 关联重试的等待与设置扫描
+
+同一开机中两次打开 Wi-Fi 设置、返回主屏。与操作前的日志相比，固件新增四次扫描开始和四次正常完成，完成原因为 0。退回主屏后仍有扫描正常完成，再次打开设置也能完成扫描。整个窗口内 en0 保持连接，默认路由仍走 Wi-Fi。设置退出未产生固件取消回执。
+
+旧站点线程在等待 350 ms 前读取离开和电源请求，等待结束后直接再次关联。内核 `32b72083` 改为持站点锁检查请求，与提交请求的一侧使用同一事件唤醒。等待期内收到离开、电源变更或驱动卸载时跳过重试。普通唤醒沿用原截止时间，连续失败最多重试两次。[站点线程](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_sta.c)
+
+宿主回归覆盖首次成功、一次重试成功、连续失败、开始等待前收到离开请求，以及等待期间的离开、电源变更、卸载和普通唤醒，八项全部通过。扫描 FIFO、ath12k 超时与取消的既有检查也已通过。物理设备在关联失败后的 350 ms 内收到请求、固件取消及高干扰漫游仍待验收。[重试回归](../../hackios-xnu-kernel/tools/tests/test-annibale-wifi-join-retry.py)
+
+修复内核用相同启动配置在 K90 正常开机，系统自动关联已保存的网络并取得 IPv4，默认路由走 en0。HTTPS 返回 200，1.36 秒读取 577 字节。随后锁屏和唤醒，Wi-Fi 仍保持连接。此次开机覆盖正常关联与联网，关联失败期间的取消仍按上节条件跟踪。
+
+## 12. Apple80211 的信道噪声和信噪比
+
+K90 固件在扫描时报告每个信道的噪声底。旧内核的 Apple80211 NOISE 与当前网络查询均固定返回 −95 dBm，链路通知还使用固定信噪比。`d85bb54a` 按频率读取 ath12k 已缓存的信道调查结果，再用同一记录中的 RSSI 和噪声计算信噪比。查询不向固件发起新的调查。缺少有效调查时，扫描结果的噪声有效标志为 0，单独读取 NOISE 返回 `ENXIO`。
+
+| K90 同一关联信道 | RSSI | NOISE／当前网络噪声 | 当前网络 SNR |
+|---|---:|---:|---:|
+| 原内核 | −27 dBm | −95／−95 dBm | 68 dB |
+| 修复后 | −27 dBm | −96／−96 dBm | 69 dB |
+
+修复轮同频固件事件的噪声底为 −96 dBm，状态为成功。Wi-Fi 默认路由上的 HTTPS 请求返回 200，接收 577 字节。宿主回归核对链路事件的测量值、未知输入和断开事件，真机对照覆盖已关联状态的两条查询。高干扰和多 AP 漫游继续单列验收。
+
+## 13. 已关联对端的发送速率
+
+旧内核对 Apple80211 RATE 的每次查询都返回 54 Mbit/s。内核 `d85bb54a` 在查询时读取当前关联对端的 ath12k 发送速率，在数据路径锁内复制固件统计，随后换算为接口所用的整数 Mbit/s。转换覆盖目前协商的 legacy、HT 和 VHT 编码。没有对端记录或无法解释编码时，RATE 返回 `ENXIO`。
+
+K90 旧载荷在一次 HTTPS 请求前后均返回 54 Mbit/s。只更换内核后，三次 HTTPS 请求前后的六次查询均返回 867 Mbit/s，三次 HTTP 状态均为 200。该数值为对端的物理层发送速率，本轮未测应用吞吐量。宿主回归覆盖 15 种编码和四种查询不可用的情况。[速率读取与换算](../../hackios-xnu-kernel/wifi/lx/ath12k/lx_mac80211.c) · [宿主回归](../../hackios-xnu-kernel/tools/tests/test-annibale-wifi-rate.py)
+
+## 14. 12 月 6 日复用载荷缺少出厂地址
+
+蜂窝诊断载荷带 `pcie=10` 和 `wifi_station=1`，无线固件也报告就绪。驱动随后记录 `none was given (wifi_mac)`，`en0` 保持断开。保留内核、辅助盘和启动卷，只补地址后，K90 自动关联已保存的网络，取得 IPv4，IPv4 默认路由经 `en0`。
+
+改用 `cycle.py --reuse --require-wifi` 复测。开机解锁后第 6.79 秒读到链路已连接且有 IPv4，第 12.62 秒读到默认路由也已切到 `en0`。脚本随后取得桌面截图并保留 iOS 运行，18 份快照未见 SpringBoard 重启或 GPU 停止标记。Wi-Fi 检查只读接口和路由。该轮 WDS 保持关闭。
+
+用共享桌面配置新打包后再跑 `reuse-cmcc-desktop-sop`。开机解锁后第 16.26 秒，`en0` 的链路、IPv4 和默认路由三项都通过。设备再次保留在 iOS 桌面。
+
+日常载荷默认启用 Wi-Fi。打包会检查出厂地址和固件，已有载荷缺少地址时由 `cycle.py --reuse` 重新生成。具体用法见[真机调试手册 §4](../plan/device-test-playbook.md#4-启动测试轮)。
+
+## 15. P27 首次搜索与已保存网络重连
+
+跟踪：[GitHub #15](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/15)。
+
+2026-12-14 复核 [#10 的 v0.2.8 反馈](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10#issuecomment-7608078041)。用户首次搜索并加入网络约等了两分钟，之后约 10 秒能看到列表。两份附件来自不同开机，无法用第二份的扫描耗时解释第一轮的等待。
+
+| 附件 | 能确认的阶段 |
+|---|---|
+| [首次搜索日志](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10#issuecomment-7580825628) | 第 8020 行 `wifid` 请求被动扫描 3 个信道，每个 110 ms，网络名长度为 0。第 8072 至 8076 行固件开始扫描，同时启动 802.11d。日志结束前未见完成事件。 |
+| [连接成功日志](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10#issuecomment-7583762588) | 第 3058 行 `loaded standing network`，第 3080 行按名称扫描 98 个信道，第 4636 行报告 12,407 ms。第 4862 行关联完成，随后一次单信道扫描才在第 4913 至 4914 行报告 `a scan for the kernel` 和 `a scan is over`。 |
+
+[站点线程](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_sta.c)读到已保存网络后可主动发起关联。[关联代码](../../hackios-xnu-kernel/wifi/lx/src/lx_join.c)在缓存里找不到目标时会按名称扫描。设置页的 `SCAN_REQ` 经 `boundary_scan` 执行，完成后由站点线程发布结果和 `ANNIBALE_STA_SCAN_DONE`。802.11d 与两轮扫描同时开始，额外耗时还需单独测量。
+
+宿主复现了另一处漏报：先接受扫描 A，再收到关联请求，随后接受扫描 B。`annibale_sta_ask_join` 清空尚未执行的队列，只有 B 得到完成事件。v0.2.8 和 v0.3.1 均有这处清空操作。首份日志中的三信道扫描已经开始，不能由这次清空直接解释。
+
+内核 `840f0631` 保留队列，仍优先处理关联。[队列回归](../../hackios-xnu-kernel/tools/tests/test-annibale-wifi-scan-queue.py)在修改前失败，修改后 A、B 按序完成。满队列重试、关联重试与取消、Apple80211 事件回归均成功。真机验收条件见[外设待办 P27](../backlog/platform.md#1-已有实现的验收与连接问题)。
+
+### 15.1 K90 重连对照（2026-12-14）
+
+`v0.3.2` 发布内核仍会在关联时清空排队扫描。发布验收的 `first.log` 显示，驱动按名称先扫 98 个信道（12,390 ms），再扫 26 个信道（6,550 ms），随后连接成功。两次扫描都来自关联流程。[关联代码](../../hackios-xnu-kernel/wifi/lx/src/lx_join.c)在缓存中找不到目标时最多扫描三次。
+
+临时内核 `12377-p27q1` 保留排队请求。两轮复用同一份载荷，仅第二轮增加 `wifi_rejoin=0`。下表的请求数和完成数取自运行器采样期间合并的日志，两轮均无采样缺口。
+
+| 轮次 | 关联过程 | `wifid` 的 `SCAN_REQ` / 成功完成 |
+|---|---|---|
+| `p27-saved` | 内核主动重连，按名称扫 98、26 个信道，分别耗时 12,393 和 6,546 ms。其间收到的单信道请求在关联后执行，耗时 56 ms。 | 5 / 5 |
+| `reuse-p27-scan` | `wifid` 先请求单信道扫描。固件同时启动 802.11d，5,738 ms 后驱动报告 9 个接入点。随后 `wifid` 请求关联，解锁前已连上。 | 9 / 9 |
+
+两轮 `en0` 均获得 IPv4 地址和默认路由，设置页显示了附近网络。关闭驱动主动重连后，iOS 仍会使用保存的网络。两轮都未覆盖无已保存网络时的首次加入，也未观察到宿主测试中扫描排队后又收到关联请求的顺序。两分钟延迟的原因仍待查。
+
+## 16. P28 输入密码后提示无法加入网络
+
+[社区反馈](https://www.bilibili.com/video/BV1RnCbzYETU)记录了 v0.2.8 和 v0.3.1 的同一现象：驱动拿到了出厂 Wi-Fi 地址，能扫描到接入点，输入密码后提示无法加入网络。反馈者未在日志中找到 `set 20 (ASSOCIATE)`。目前缺少故障机的原始记录和接入点的安全配置。
+
+### 16.1 23G90 的请求名与成功对照
+
+`IO80211` 的 `_convertApple80211IOCTLToString`（`0x25d4958ac`）按请求号读取 `0x279fe6b68` 开始的指针表。表内有空项，不能按字符串出现的顺序编号。下表取 `reuse-p27-scan` 停机时的 `apple80211: in this run:` 汇总，计数范围为主接口。
+
+| 请求 | `APPLE80211_IOC_` 后的名称 | 调用 / 成功 | 观察 |
+|---|---|---|---|
+| get 12 | `CARD_CAPABILITIES` | 13 / 13 | 每次请求 21 字节。 |
+| get 115 | `POWER_DEBUG_INFO` | 24 / 0 | 电源调试信息，缓冲区 2152 字节。关联前已出现拒绝。 |
+| get 423 | `COUNTRY_BAND_SUPPORT` | 4 / 0 | 国家或地区的频段支持情况。内核记录的数据区长度为 0，关联前已出现拒绝。 |
+| set 20 | `ASSOCIATE` | 1 / 1 | `wifid` 提交 908 字节，随后驱动报告 `a join is over, 0`。 |
+| set 482 | `INTERFACE_SETTING` | 2 / 0 | 接口设置，数据区 1 字节。两次均在连接成功后出现，具体设置项待查。 |
+
+[驱动能力位](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_apple80211.c)在 v0.2.8 和 v0.3.1 都包含 2、3、6、9、10、14、17、19。v0.3.1 将缓冲区从 13 字节扩到 21 字节，有 AWDL 地址时另设第 32 位。对照轮使用 `wifi_rejoin=0`，这组能力位足以让 `wifid` 为已保存的 WPA2 网络发出关联请求。手动首次加入的失败原因待查。
+
+### 16.2 故障机需要核对的记录
+
+- v0.2.8 和 v0.3.1 的[逐条日志](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_apple80211.c)只打印前 800 次请求。[站点线程](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_sta.c)在挂接时打印的 `asked_join` 只描述当时是否有待处理的关联。
+- 优先查[退出到 loader](../../hackios-xnu-kernel/xnu/files/osfmk/arm64/loader_return.c)时的 `apple80211: in this run:` 汇总。旧版最多记录 96 种请求与方向组合。缺少汇总或已达到上限时，无法据此判断是否提交了 `set 20`。`reuse-p27-scan` 记录了 71 种。
+- 若完整汇总中未见 `set 20` 且未达到上限，核对点击加入前后 `wifid` 的候选网络选择与错误码。若请求被拒绝，核对请求长度和返回值。若已受理，继续找 `a join is over` 及[站点安全参数检查](../../hackios-xnu-kernel/wifi/lx/src/lx_join.c)的 `IT CANNOT BE JOINED`、接入点应答和握手结果。
+- 当前实现要求 WPA2-PSK、组播和单播均可用 CCMP，且接入点未强制要求保护管理帧。记录频段、信道、安全模式、是否隐藏网络和 PMF 设置即可，无需提供网络名、地址或密码。
+- 同一反馈中的蓝牙启动提示见[固件下载与地址回读](2026-12-01-rca-p5-bluetooth-transport.md#24-固件分片与地址回读)。
+
+### 16.3 关联计数的宿主复现
+
+先提交 1,000 种不同的查询，再提交两次 `set 20`，一次返回 `EINVAL`，一次成功。旧版汇总保留前 96 种查询，遗漏两次关联。修改后单独预留主接口的 `set 20` 计数，原有 96 种查询仍在。宿主复测显示两次请求、一次受理、最后一次拒绝为 `EINVAL`。未提交关联的对照显示零次。计数覆盖整次运行，受理后仍需核对关联完成结果。
