@@ -344,7 +344,7 @@ def push(round_dir, data):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".piece") as f:
         f.write(data)
     name = f"push-request-{time.time_ns()}"
-    (run / f".{name}.tmp").write_text(f.name + "\n")
+    (run / f".{name}.tmp").write_text(f.name + "\n", encoding="utf-8")
     (run / f".{name}.tmp").rename(run / f"{name}.txt")
     reply = run / f"{name.replace('push-request-', 'push-reply-')}.json"
     deadline = time.monotonic() + 90
@@ -354,7 +354,7 @@ def push(round_dir, data):
             return False
         time.sleep(0.05)
     Path(f.name).unlink()
-    return json.loads(reply.read_text())["ok"]
+    return json.loads(reply.read_text(encoding="utf-8"))["ok"]
 
 
 def find_running_round():

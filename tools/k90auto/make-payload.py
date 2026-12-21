@@ -85,6 +85,8 @@ def parse_cli(argv, env):
 
     if len(pos) < 4:
         sys.exit(__doc__)
+    if len(pos) > 4:
+        sys.exit('unexpected trailing arguments: quote EXTRA BOOT-ARGS, e.g. "bt=4 bt_baud=3000000"')
 
     env_memsize = env.get("MEMSIZE", "")
     env_identity = env.get("IDENTITY", "")
@@ -241,6 +243,9 @@ for key in ("rootdev", "root_apfs", "ufs", "ufs_native"):
     assert sum(arg.split("=", 1)[0] == key for arg in cmdline.split()) == 1, f"duplicate {key} boot-arg"
 assert not any(arg.split("=", 1)[0] == "rd" for arg in cmdline.split()), "rd= makes launchd boot as a restore environment"
 options = boot_options(cmdline)
+# Check both EXTRA and CPU_ARGS: the kernel silently keeps the ROM rate on a typo.
+if "bt_baud" in options and options["bt_baud"] not in ("115200", "3000000"):
+    sys.exit(f"invalid bt_baud {options['bt_baud']!r}: use 115200 or 3000000, or omit it for the default")
 if "wifi_mac" in options:
     sys.exit("import the local Wi-Fi address via K90_WIFI_MAC_FILE instead of including it in boot arguments")
 mac_path = None
@@ -290,7 +295,9 @@ if pack["gpu_speed"] is not None:
     assert int(pack["gpu_speed"]) == gpu_speed, (
         f"the pack ran adreno8_speed={pack['gpu_speed']} but this payload boots adreno8_speed={gpu_speed}")
 check_firmware(pack, options)
-subprocess.run(argv, cwd=root, check=True)
+# Keep the manifest command portable; use the interpreter that launched us
+# rather than a different python3 on PATH (possibly the Windows Store alias).
+subprocess.run([sys.executable, *argv[1:]], cwd=root, check=True)
 record.update({"ramdisk": {"path": str(ramdisk), "bytes": ramdisk.stat().st_size, "sha256": digest(ramdisk)},
                "cmdline": cmdline, "boot_cmdline": cmdline, "gpu_speed": gpu_speed,
                "memsize": memsize, "identity": identity,

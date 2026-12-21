@@ -27,13 +27,16 @@ sends nothing.
 ROUND_DIR is used as rsh.py uses it: the pieces and commands go through run-auto.py while it runs
 the round, and directly with fastboot for a round left running-held or for "-". No sshd is needed.
 
-Paths may not contain blanks (annsh splits words on them), and Finder's .DS_Store files are left
-out. A symlink to a file counts as that file; a symlinked directory is left out.
+UTF-8 archive member names may contain ordinary spaces. DEVICE_DIR and the names used by
+--per-file and --verify-only must be free of blanks (annsh splits words on them). Control
+characters are never accepted. Finder's .DS_Store files are left out. A symlink to a file
+counts as that file; a symlinked directory is left out.
 
 Exit status: 0 when the tree is on the phone, 1 when a transfer or the check failed, 2 for bad
 arguments or a round that is not running.
 """
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -48,17 +51,35 @@ ARCHIVE = "/private/var/tmp/annibale-tree.tar"
 LEFT_OUT = {".DS_Store"}
 
 
-def local_tree(root):
+def local_tree(root, *, sources=None):
     """Directories (relative posix paths) and files ((relative posix path, size)) under ROOT,
     each sorted."""
     dirs, files = [], []
-    for dirpath, dirnames, names in os.walk(root):
+    sources = {} if sources is None else sources
+
+    def failed(error):
+        raise error    # os.walk would silently omit an unreadable subtree
+
+    devpush.track_source(sources, root)
+    for dirpath, dirnames, names in os.walk(root, onerror=failed):
         here = Path(dirpath)
-        dirs += [(here / d).relative_to(root).as_posix() for d in dirnames if not (here / d).is_symlink()]
+        for d in dirnames[:]:
+            path = here / d
+            if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                dirnames.remove(d)
+                continue
+            st = devpush.track_source(sources, path)
+            if not stat.S_ISDIR(st.st_mode):
+                raise OSError(f"{path}: expected a directory")
+            dirs.append(path.relative_to(root).as_posix())
         for name in names:
             path = here / name
-            if name not in LEFT_OUT and path.is_file():
-                files.append((path.relative_to(root).as_posix(), path.stat().st_size))
+            if name in LEFT_OUT:
+                continue
+            st = devpush.track_source(sources, path)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"{path}: not a regular file")
+            files.append((path.relative_to(root).as_posix(), st.st_size))
     return sorted(dirs), sorted(files)
 
 
@@ -85,11 +106,14 @@ def main():
         print(__doc__.strip())
         return 2
     round_dir, local, device = args[0], Path(args[1]), args[2]
+    if not str(local).isprintable() or not round_dir.isprintable():
+        print(f"{TAG}: non-printable character in a host path")
+        return 2
     if not local.is_dir():
         print(f"{TAG}: {local} is not a directory")
         return 2
-    if not device.startswith("/") or not device.rstrip("/") or any(c.isspace() for c in device):
-        print(f"{TAG}: DEVICE_DIR must be an absolute path below / without blanks, not '{device}'")
+    if not device.startswith("/") or not device.rstrip("/") or devpush.path_problem(device):
+        print(f"{TAG}: DEVICE_DIR must be an absolute path below / without blanks or controls, not {device!r}")
         return 2
     device = device.rstrip("/")
     if devpush.channel(round_dir) is None:
@@ -97,30 +121,47 @@ def main():
               f"does not say running-held); pass a running ROUND_DIR or '-'")
         return 2
 
-    dirs, files = local_tree(local)
-    if not files:
+    try:
+        return transfer(round_dir, local, device, owner, per_file, verify_only, force)
+    except OSError as error:
+        print(f"{TAG}: cannot transfer {local}: {error}")
+        return 1
+
+
+def transfer(round_dir, local, device, owner, per_file, verify_only, force):
+    sources = {}
+    dirs, files = local_tree(local, sources=sources)
+    if not files and (not dirs or per_file or verify_only):
         print(f"{TAG}: no files under {local}")
         return 2
-    names = dirs + [rel for rel, _ in files]
-    refused = [(rel, "blank in the path") for rel in names if any(c.isspace() for c in rel)]
-    if per_file:
-        refused += [(rel, "empty file (use the archive transfer)") for rel, size in files if size == 0]
+    refused = []
+    for rel, size in [(d, None) for d in dirs] + files:
+        problem = devpush.path_problem(rel, member=not (per_file or verify_only))
+        if problem:
+            refused.append((rel if rel.isprintable() else repr(rel), problem))
+        elif per_file and size == 0:
+            refused.append((rel, "empty file (use the archive transfer)"))
     for rel, why in refused:
         print(f"{TAG}: cannot send {rel}: {why}")
     if refused:
         return 2
 
+    devpush.check_sources(sources)
     total = sum(size for _, size in files)
     print(f"{TAG}: {len(files)} files, {total / 1e6:.1f} MB, {local} -> {device}")
     if verify_only or per_file:
-        ok = verify_only or devpush.push_tree(round_dir, local, device, files, force, TEMP, TAG)
+        ok = verify_only or devpush.push_tree(round_dir, local, device, files, force, TEMP, TAG, sources=sources)
         ok = ok and devpush.verify_tree(round_dir, device, files, TAG)
         print(f"{TAG}: sizes only: annsh has no hash command, so contents were not compared on the phone")
     else:
         entries = sorted([(d, None) for d in dirs] + files, key=lambda entry: entry[0])
-        ok = devpush.push_archive(round_dir, local, device, entries, owner, ARCHIVE, TAG)
+        ok = devpush.push_archive(round_dir, local, device, entries, owner, ARCHIVE, TAG, sources=sources)
+    if ok:
+        devpush.check_sources(sources)
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())

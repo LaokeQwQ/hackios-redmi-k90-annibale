@@ -7,6 +7,7 @@
 - [更新日志与升级说明](../CHANGELOG.md)：按版本查看改动、下载发布包，按已安装的版本选择升级步骤。
 - [接近传感器近态掩码与模式处理（2026-12-21）](progress/2026-12-21-sensors-proximity-mask.md)：`0x440` 在 passive HID 路径的 near/far 真机结果，模式变化与剩余验收。
 - [v0.3.4 发布记录（2026-12-20）](progress/2026-12-20-release-v0.3.4.md)：锁屏密码、蓝牙、基带、录屏与游戏渲染的验证范围，发布包构建和合成校验。
+- [K90 离线宿主修复与回归（2026-12-21）](progress/2026-12-21-offline-host-fixes.md)：性能唤醒、电池与亮屏统计、Windows 文件传输、TrollStore 分享前置链路、USB 音频和原生服务配置的宿主验证边界。
 - [v0.3.3 发布记录（2026-12-16）](progress/2026-12-16-release-v0.3.3.md)：亮度跳变、PiliPlus 播放和照片墙纸修复，发布包校验与 120 Hz 手势复测。
 - [内核性能悬浮窗（2026-12-19）](progress/2026-12-19-framebuffer-performance-overlay.md)：内核合成性能监控、横竖屏旋转、运行时开关与真机验收。
 - [issue 29 控制中心录屏修复（2026-12-17）](progress/2026-12-17-issue29-screen-recording.md)：`AVAssetWriter` 调用方与 `mediaplaybackd` 的双边编码器注册，真机录屏验收。
