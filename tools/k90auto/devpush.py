@@ -29,13 +29,15 @@ it left running-held (run/reboot.json) or for "-". Only one process may talk to 
 import importlib.util
 import json
 import os
+import re
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import zlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 PIECE = 15 << 20      # below the kernel's 16 MB inbox (LOADER_INBOX_SIZE in loader_return.c)
@@ -52,9 +54,12 @@ def rsh(round_dir, *words, wait=None):
     """rsh.py run for one command: returncode is the command's exit status (2 when it could not
     be sent, 3 when its output did not end), stdout its output lines. WAIT replaces rsh.py's
     default output wait, in seconds."""
-    env = None if wait is None else dict(os.environ, RSH_OUTPUT_TIMEOUT=str(wait))
+    # rsh.py and the phone use UTF-8, including when host stdout is a Windows pipe.
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    if wait is not None:
+        env["RSH_OUTPUT_TIMEOUT"] = str(wait)
     return subprocess.run([sys.executable, str(HERE / "rsh.py"), str(round_dir), *words],
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
 
 
 def channel(round_dir):
@@ -66,7 +71,7 @@ def channel(round_dir):
     if not run.is_dir():
         return None
     try:
-        left = json.loads((run / "reboot.json").read_text()).get("left")
+        left = json.loads((run / "reboot.json").read_text(encoding="utf-8")).get("left")
     except FileNotFoundError:
         return "relay"
     except (OSError, ValueError, AttributeError):
@@ -81,7 +86,49 @@ def push(round_dir, data):
 
 
 def parent(rel):
-    return str(Path(rel).parent) if "/" in rel else ""
+    return PurePosixPath(rel).parent.as_posix() if "/" in rel else ""
+
+
+def path_problem(name, *, member=False):
+    """Only plain spaces inside a tar member are safe: no command sees those names."""
+    if not name.isprintable():
+        return "control or non-printable character in the path"
+    if not member and " " in name:
+        return "blank in the path"
+    return None
+
+
+def track_source(sources, path, stream=None):
+    """Remember the first stat and reject replacement or changes on subsequent reads."""
+    st = path.stat() if stream is None else os.fstat(stream.fileno())
+    # Windows path stat and handle fstat can disagree on ctime for the same file.
+    # Compare identity, type, length and last write on both; use POSIX change time only there.
+    stamp = (st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns)
+    if os.name == "posix":
+        stamp += (st.st_ctime_ns,)
+    if sources.setdefault(path, stamp) != stamp:
+        raise OSError(f"{path}: source changed during transfer")
+    return st
+
+
+def check_sources(sources):
+    for path in sources:
+        track_source(sources, path)
+
+
+def check_file(sources, path, size):
+    st = track_source(sources, path)
+    if not stat.S_ISREG(st.st_mode) or st.st_size != size:
+        raise OSError(f"{path}: expected a regular file of {size} bytes")
+    return st
+
+
+def read_piece(stream, remaining):
+    wanted = min(PIECE, remaining)
+    piece = stream.read(wanted)
+    if len(piece) != wanted:
+        raise OSError(f"short read: expected {wanted} bytes, got {len(piece)}")
+    return piece
 
 
 def remote_sizes(round_dir, root, dirs):
@@ -89,17 +136,48 @@ def remote_sizes(round_dir, root, dirs):
     "" for ROOT itself); subdirectories map to -1."""
     sizes = {}
     for d in sorted(dirs):
-        answer = rsh(round_dir, "ls", f"{root}/{d}" if d else root).stdout
-        for line in answer.splitlines():
-            parts = line.split()
+        path = f"{root}/{d}" if d else root
+        reply = rsh(round_dir, "ls", path)
+        # A missing directory has no files. A truncated listing cannot
+        # establish that an existing destination may be skipped or replaced.
+        if reply.returncode == 1 and reply.stdout.strip() == f"ls {path}: No such file or directory":
+            continue
+        if reply.returncode or re.search(r"annsh [0-9]+ dropped [0-9]+ lines", reply.stderr):
+            raise OSError(f"incomplete listing of {path} (rsh exit {reply.returncode}): "
+                          f"{(reply.stdout + reply.stderr)[-300:]}")
+        for line in reply.stdout.splitlines():
+            parts = line.split(maxsplit=2)
             if len(parts) == 3 and parts[0] in ("f", "d"):
+                if not parts[1].isascii() or not parts[1].isdecimal() or len(parts[1]) > 20:
+                    raise OSError(f"invalid size in listing of {path}")
                 sizes[f"{d}/{parts[2]}".strip("/")] = int(parts[1]) if parts[0] == "f" else -1
     return sizes
 
 
-def push_tree(round_dir, local_root, remote_root, files, force, temp, tag):
+def push_tree(round_dir, local_root, remote_root, files, force, temp, tag, *, sources=None):
     """FILES, (relative posix path, size) pairs under LOCAL_ROOT, to the same paths under
     REMOTE_ROOT. Prints progress lines starting with TAG and returns whether every file arrived."""
+    if path_problem(remote_root) or path_problem(temp) or any(path_problem(rel) for rel, _ in files):
+        print(f"{tag}: invalid command path")
+        return False
+    if not files or any(size <= 0 for _, size in files):
+        print(f"{tag}: per-file transfer requires non-empty files")
+        return False
+    sources = {} if sources is None else sources
+    try:
+        for rel, size in files:
+            path = Path(local_root) / rel
+            check_file(sources, path, size)
+            with path.open("rb") as stream:
+                track_source(sources, path, stream)
+        check_sources(sources)
+        return _push_files(round_dir, local_root, remote_root, files, force, temp, tag, sources)
+    except OSError as error:
+        print(f"{tag}: cannot transfer files: {error}")
+        return False
+
+
+def _push_files(round_dir, local_root, remote_root, files, force, temp, tag, sources):
     widest = f"pull {temp} {max(size for _, size in files)}"
     if len(widest.encode("utf-8")) > CMD_LIMIT:
         print(f"{tag}: '{widest}' does not fit one {CMD_LIMIT}-byte oem sh command")
@@ -121,10 +199,22 @@ def push_tree(round_dir, local_root, remote_root, files, force, temp, tag):
             continue
         remote = f"{remote_root}/{rel}"
         print(f"{tag}: {rel} ({size / 1e6:.1f} MB, {(size + PIECE - 1) // PIECE} piece(s))")
-        rsh(round_dir, "rm", temp)   # "pull TEMP OFFSET" does not truncate what an earlier file left
-        with open(Path(local_root) / rel, "rb") as source:
+        path = Path(local_root) / rel
+        with path.open("rb") as source:
+            track_source(sources, path, source)
             for at in range(0, size, PIECE):
-                piece = source.read(PIECE)
+                piece = read_piece(source, size - at)
+                track_source(sources, path, source)
+                if at == 0:
+                    # Offset writes preserve the tail of an older, longer file.
+                    # Keep the offset form (0644), not whole-file pull (0755).
+                    removed = rsh(round_dir, "rm", temp)
+                    missing = (removed.returncode == 1 and
+                               removed.stdout.strip() == f"rm {temp}: No such file or directory")
+                    if removed.returncode and not missing:
+                        print(f"{tag}: cannot clear {temp} (rsh exit {removed.returncode}): "
+                              f"{(removed.stdout + removed.stderr)[-300:]}")
+                        return False
                 if not push(round_dir, piece):
                     print(f"{tag}: the piece at {at} of {rel} did not reach the phone")
                     return False
@@ -135,6 +225,7 @@ def push_tree(round_dir, local_root, remote_root, files, force, temp, tag):
                 if reply.returncode or not any(line.endswith(" " + written) for line in answer.splitlines()):
                     print(f"{tag}: the phone did not write the piece at {at} of {rel}:\n{answer[-300:]}")
                     return False
+        track_source(sources, path)
         moved = rsh(round_dir, "mv", temp, remote)
         if moved.returncode:
             print(f"{tag}: move to {remote} failed (rsh exit {moved.returncode}):\n"
@@ -148,12 +239,13 @@ def push_tree(round_dir, local_root, remote_root, files, force, temp, tag):
                   f"{(moved.stdout + moved.stderr)[-300:]}")
             return False
         done += 1
+    check_sources(sources)
     rate = sum(s for r, s in files if existing.get(r) != s or force) / 1e6 / max(time.monotonic() - started, 1)
     print(f"{tag}: {done} files pushed, {skipped} already in place ({rate:.1f} MB/s)")
     return True
 
 
-def build_archive(local_root, entries, owner, archive, tag):
+def build_archive(local_root, entries, owner, archive, tag, *, sources=None):
     """ENTRIES of LOCAL_ROOT, (relative posix path, None) for a directory and (path, size) for a
     file, each directory before what it holds, as one ustar archive into the open binary file
     ARCHIVE. Every entry gets the numeric owner OWNER, (uid, gid), and the host's mtime. Modes are
@@ -162,38 +254,57 @@ def build_archive(local_root, entries, owner, archive, tag):
     root-owned file unreadable to the daemons. Returns (files, directories, bytes of file data),
     or None after printing why an entry cannot go into the archive."""
     files = dirs = data = 0
-    with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+    sources = {} if sources is None else sources
+    with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT,
+                      encoding="utf-8", errors="strict") as tar:
         for rel, size in entries:
+            problem = path_problem(rel, member=True)
+            if problem:
+                print(f"{tag}: cannot archive {rel!r}: {problem}")
+                return None
             path = Path(local_root) / rel
             info = tarfile.TarInfo(rel)
             info.uid, info.gid = owner
             info.uname = info.gname = ""
             try:
-                st = path.stat()
+                st = track_source(sources, path) if size is None else check_file(sources, path, size)
                 info.mtime = int(st.st_mtime)
                 if size is None:
+                    if not stat.S_ISDIR(st.st_mode):
+                        raise OSError("expected a directory")
                     info.type, info.mode = tarfile.DIRTYPE, 0o755
                     tar.addfile(info)
                     dirs += 1
                     continue
                 info.mode = 0o755 if st.st_mode & 0o111 else 0o644
-                info.size = st.st_size
+                info.size = size
                 with path.open("rb") as stream:
+                    track_source(sources, path, stream)
                     tar.addfile(info, stream)
+                    track_source(sources, path, stream)
             except (OSError, ValueError) as error:   # ValueError: a name past ustar's 155 + 100 bytes
                 print(f"{tag}: cannot archive {rel}: {error}")
                 return None
             files += 1
             data += info.size
+    try:
+        check_sources(sources)
+    except OSError as error:
+        print(f"{tag}: cannot archive: {error}")
+        return None
     return files, dirs, data
 
 
-def push_archive(round_dir, local_root, remote_root, entries, owner, temp, tag):
+def push_archive(round_dir, local_root, remote_root, entries, owner, temp, tag, *, sources=None):
     """ENTRIES of LOCAL_ROOT (as build_archive takes them) to the same paths under REMOTE_ROOT as
     one archive, unpacked by annsh "untar". Prints progress lines starting with TAG and returns
     whether the phone unpacked the same counts from an archive of the same size and CRC-32."""
+    if path_problem(remote_root) or path_problem(temp):
+        print(f"{tag}: invalid command path")
+        return False
+    sources = {} if sources is None else sources
     with tempfile.TemporaryFile() as archive:
-        counts = build_archive(local_root, entries, owner, archive, tag)
+        counts = build_archive(local_root, entries, owner, archive, tag, sources=sources)
         if counts is None:
             return False
         size = archive.seek(0, os.SEEK_END)
@@ -209,7 +320,13 @@ def push_archive(round_dir, local_root, remote_root, entries, owner, temp, tag):
         archive.seek(0)
         crc = 0
         for at in range(0, size, PIECE):
-            piece = archive.read(PIECE)
+            try:
+                piece = read_piece(archive, size - at)
+            except OSError as error:
+                print(f"{tag}: cannot read archive at {at}: {error}")
+                if at:
+                    rsh(round_dir, "rm", temp)
+                return False
             crc = zlib.crc32(piece, crc)
             push_start = time.monotonic()
             if not push(round_dir, piece):
@@ -229,6 +346,12 @@ def push_archive(round_dir, local_root, remote_root, entries, owner, temp, tag):
                 print(f"{tag}: the phone did not write the piece at {at} of the archive:\n{answer[-300:]}")
                 rsh(round_dir, "rm", temp)
                 return False
+        try:
+            check_sources(sources)
+        except OSError as error:
+            print(f"{tag}: cancelling unpack: {error}")
+            rsh(round_dir, "rm", temp)
+            return False
         unpack_start = time.monotonic()
         unpacked = rsh(round_dir, "untar", temp, remote_root, wait=UNTAR_WAIT)
         unpack_seconds = time.monotonic() - unpack_start
@@ -253,7 +376,14 @@ def push_archive(round_dir, local_root, remote_root, entries, owner, temp, tag):
 
 def verify_tree(round_dir, remote_root, files, tag):
     """Whether every one of FILES is at its size under REMOTE_ROOT; prints up to ten that are not."""
-    present = remote_sizes(round_dir, remote_root, {parent(rel) for rel, _ in files})
+    if path_problem(remote_root) or any(path_problem(rel) for rel, _ in files):
+        print(f"{tag}: invalid command path")
+        return False
+    try:
+        present = remote_sizes(round_dir, remote_root, {parent(rel) for rel, _ in files})
+    except OSError as error:
+        print(f"{tag}: cannot verify: {error}")
+        return False
     missing = [(rel, size) for rel, size in files if present.get(rel) != size]
     if not missing:
         print(f"{tag}: verified: all {len(files)} files at their size in {remote_root}")

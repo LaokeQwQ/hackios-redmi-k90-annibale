@@ -33,6 +33,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 SEND_TIMEOUT = int(os.environ.get("RSH_SEND_TIMEOUT", "30"))  # run-auto.py looks at requests every half second
@@ -69,23 +70,29 @@ def finish(seq, text_seen, where, observe=None):
     return int(done.group(1)) & 0xff
 
 
+def fastboot(*args):
+    return subprocess.run(["fastboot", "-s", "xnuloader", *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def failed(result):
+    return result.returncode != 0 or "FAILED" in result.stdout + result.stderr
+
+
 def stage_inbox_direct(payload_bytes):
     """Push PAYLOAD_BYTES into the running kernel's inbox directly over fastboot."""
-    staged_file = Path(f"/tmp/rsh-inbox-{time.time_ns()}-{os.getpid()}.txt")
-    try:
-        staged_file.write_bytes(payload_bytes)
-        pushed = subprocess.run(["fastboot", "-s", "xnuloader", "oem", "push"], capture_output=True, text=True)
-        if pushed.returncode != 0 or "FAILED" in pushed.stdout + pushed.stderr:
+    with tempfile.TemporaryDirectory(prefix="rsh-inbox-") as directory:
+        staged_file = Path(directory) / "script.txt"
+        staged_file.write_bytes(payload_bytes)  # close before fastboot reopens it on Windows
+        pushed = fastboot("oem", "push")
+        if failed(pushed):
             print(f"rsh: oem push failed:\n{pushed.stdout}{pushed.stderr}", file=sys.stderr)
             return False
-        staged = subprocess.run(["fastboot", "-s", "xnuloader", "stage", str(staged_file)],
-                                capture_output=True, text=True)
-        if staged.returncode != 0 or "FAILED" in staged.stdout + staged.stderr:
+        staged = fastboot("stage", str(staged_file))
+        if failed(staged):
             print(f"rsh: inbox stage failed:\n{staged.stdout}{staged.stderr}", file=sys.stderr)
             return False
         return True
-    finally:
-        staged_file.unlink(missing_ok=True)
 
 
 def stage_inbox_via_round(run, payload_bytes):
@@ -96,7 +103,7 @@ def stage_inbox_via_round(run, payload_bytes):
     reply = run / f"push-reply-{tag}.json"
     try:
         payload_file.write_bytes(payload_bytes)
-        partial.write_text(str(payload_file.resolve()) + "\n")
+        partial.write_text(str(payload_file.resolve()) + "\n", encoding="utf-8")
         partial.rename(run / f"push-request-{tag}.txt")
         deadline = time.monotonic() + SEND_TIMEOUT
         while not reply.exists():
@@ -104,7 +111,7 @@ def stage_inbox_via_round(run, payload_bytes):
                 print("rsh: run-auto.py did not pick up the inbox push; is the round still running?", file=sys.stderr)
                 return False
             time.sleep(0.2)
-        answer = json.loads(reply.read_text())
+        answer = json.loads(reply.read_text(encoding="utf-8"))
         if not answer.get("ok"):
             print(f"rsh: inbox push failed:\n{answer.get('output', '').strip()}", file=sys.stderr)
             return False
@@ -123,30 +130,31 @@ def direct(text, observe=None):
         if not stage_inbox_direct(raw + b"\n"):
             return 2
         wire = "inbox"
-    sent = subprocess.run(["fastboot", "-s", "xnuloader", "oem", f"sh {wire}"], capture_output=True, text=True)
+    sent = fastboot("oem", f"sh {wire}")
     match = re.search(r"^\(bootloader\) (\d+)\s*$", sent.stdout + sent.stderr, re.M)
-    if sent.returncode != 0 or match is None:
+    if failed(sent) or match is None:
         print(f"rsh: the loader did not take the command:\n{sent.stdout}{sent.stderr}", file=sys.stderr)
         return 2
     seq = int(match.group(1))
     end = end_pattern(seq)
-    log = Path(f"/tmp/rsh-direct-{seq}-{os.getpid()}.log")
     text_seen = ""
     deadline = time.monotonic() + OUTPUT_TIMEOUT
     poll_delays = (0.11, 0.08, 0.12, 0.2, 0.3) if wire.startswith("pull ") else (0.03, 0.06, 0.12, 0.2, 0.3)
     attempt = 0
-    try:
+    with tempfile.TemporaryDirectory(prefix="rsh-direct-") as directory:
+        log = Path(directory) / "snapshot.log"
         while time.monotonic() < deadline:
             time.sleep(poll_delays[min(attempt, len(poll_delays) - 1)])
             attempt += 1
-            subprocess.run(["fastboot", "-s", "xnuloader", "oem", "log"], capture_output=True)
-            pulled = subprocess.run(["fastboot", "-s", "xnuloader", "get_staged", str(log)], capture_output=True)
-            if pulled.returncode == 0 and log.exists():
-                text_seen = log.read_text(errors="replace")
-                if end.search(text_seen):
-                    break
-    finally:
-        log.unlink(missing_ok=True)
+            if failed(fastboot("oem", "log")):
+                continue
+            # A failed transfer can leave a partial file; accept only this poll's bytes.
+            log.unlink(missing_ok=True)
+            if failed(fastboot("get_staged", str(log))) or not log.is_file():
+                continue
+            text_seen = log.read_text(encoding="utf-8", errors="replace")
+            if end.search(text_seen):
+                break
     return finish(seq, text_seen, "the loader log", observe)
 
 
@@ -160,7 +168,7 @@ def via_round(run, text, observe=None):
         wire = "inbox"
     name = f"cmd-request-{time.time_ns()}-{os.getpid()}"
     partial = run / f".{name}.tmp"
-    partial.write_text(wire + "\n")
+    partial.write_text(wire + "\n", encoding="utf-8")
     partial.rename(run / f"{name}.txt")
 
     reply = run / f"cmd-reply-{name[len('cmd-request-'):]}.json"
@@ -170,7 +178,7 @@ def via_round(run, text, observe=None):
             print("rsh: run-auto.py did not pick the command up; is the round still running?", file=sys.stderr)
             return 2
         time.sleep(0.05)
-    answer = json.loads(reply.read_text())
+    answer = json.loads(reply.read_text(encoding="utf-8"))
     if answer["seq"] is None:
         print(f"rsh: the loader did not take the command:\n{answer['output'].strip()}", file=sys.stderr)
         return 2
@@ -187,7 +195,7 @@ def via_round(run, text, observe=None):
             logs.append(max(snapshots, key=lambda path: int(path.stem[1:])))
         for source in logs:
             if source.exists():
-                candidate = source.read_text(errors="replace")
+                candidate = source.read_text(encoding="utf-8", errors="replace")
                 if source == log or end.search(candidate):
                     text_seen = candidate
             if end.search(text_seen):
@@ -200,7 +208,7 @@ def via_round(run, text, observe=None):
 
 def left_running(run):
     try:
-        return json.loads((run / "reboot.json").read_text()).get("left") == "running-held"
+        return json.loads((run / "reboot.json").read_text(encoding="utf-8")).get("left") == "running-held"
     except (OSError, ValueError):
         return False
 
@@ -231,4 +239,6 @@ def main():
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())

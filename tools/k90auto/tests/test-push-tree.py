@@ -72,6 +72,8 @@ REAL_RUN = subprocess.run   # the tests replace subprocess.run with FakePhone.ru
 
 def untar_binary():
     """annsh's unpacker built once for this machine."""
+    if os.name == "nt":
+        raise unittest.SkipTest("annsh_untar.inc needs POSIX file APIs; run these integration cases in WSL")
     if "path" not in _untar_build:
         build = Path(tempfile.mkdtemp(prefix="push-tree-untar-"))
         atexit.register(shutil.rmtree, build, True)
@@ -257,16 +259,178 @@ class Base(unittest.TestCase):
     def on_phone(self, rel):
         return bytes(self.phone.files[f"{DEVICE}/{rel}"])
 
-    def invoke(self, *args, target="-", mode=None):
+    def invoke(self, *args, target="-", mode=None, device=DEVICE):
         output = io.StringIO()
         mode = self.mode if mode is None else mode
-        argv = ["push-tree.py", str(target), str(self.local), DEVICE, *mode, *args]
+        argv = ["push-tree.py", str(target), str(self.local), device, *mode, *args]
         with patch.object(sys, "argv", argv), \
                 patch.object(subprocess, "run", side_effect=self.phone.run) as run, \
                 contextlib.redirect_stdout(output):
             status = push_tree.main()
         self.calls = run.call_count
         return status, output.getvalue()
+
+
+class HostPathTests(Base):
+    """Portable host checks: no C toolchain, device or external transport required."""
+
+    def test_device_parents_and_nested_per_file_paths_are_posix(self):
+        self.assertEqual(devpush.parent("a/b/file"), "a/b")
+        self.assertEqual(devpush.parent("file"), "")
+        rel = "资料/音乐/中文.txt"
+        data = self.write(rel, b"nested")
+        # A copied Windows file can have different creation, change and write times.
+        os.utime(self.local / rel, (1_500_000_000, 1_500_000_000))
+        with patch.object(devpush, "push", side_effect=lambda _, b: self.phone.deliver(b, "piece") or True):
+            status, output = self.invoke("--per-file")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.on_phone(rel), data)
+        status, output = self.invoke("--verify-only")
+        self.assertEqual(status, 0, output)
+        self.assertTrue(all("\\" not in line for kind, line in self.phone.events if kind == "cmd"))
+
+    def test_empty_file_cannot_move_a_stale_piece_in_the_shared_api(self):
+        self.write("empty", b"")
+        with patch.object(subprocess, "run", side_effect=self.phone.run) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(devpush.push_tree("-", self.local, DEVICE, [("empty", 0)],
+                                               True, push_tree.TEMP, "test"))
+            run.assert_not_called()
+
+    def test_tar_member_uses_utf8_bytes_and_split_prefix(self):
+        folder = "中文 目录" + "甲" * 16
+        rel = folder + "/" + "测试 文件" + "乙" * 16 + ".txt"
+        self.write(rel, b"ok")
+        archive = io.BytesIO()
+        self.assertEqual(devpush.build_archive(self.local, [(folder, None), (rel, 2)],
+                                               (0, 0), archive, "test"), (1, 1, 2))
+        raw = archive.getvalue()
+        self.assertEqual(raw[512 + 345:512 + 500].rstrip(b"\0"), folder.encode("utf-8"))
+        with tarfile.open(fileobj=io.BytesIO(raw), encoding="utf-8", errors="strict") as tar:
+            self.assertEqual(tar.getnames(), [folder, rel])
+            self.assertEqual(tar.extractfile(rel).read(), b"ok")
+
+    def test_ustar_limit_is_in_bytes(self):
+        self.write("甲" * 34, b"x")
+        status, output = self.invoke()
+        self.assertEqual((status, self.calls), (1, 0), output)
+        self.assertIn("cannot archive", output)
+
+    def test_nonprintable_names_and_command_blanks_never_reach_the_phone(self):
+        self.write("a", b"x")
+        for bad in ("\t", "\n", "\x00", "\x1b", "\x7f", "\x85", "\u00a0", "\u3000", "\udc80"):
+            for mode in ((), ("--per-file",), ("--verify-only",)):
+                with self.subTest(bad=bad, mode=mode), \
+                        patch.object(push_tree, "local_tree", return_value=([], [("a" + bad + "b", 1)])):
+                    status, output = self.invoke(mode=mode)
+                    self.assertEqual((status, self.calls), (2, 0), output)
+        for bad in (" ", "\t", "\r", "\x00", "\x1b", "\x7f", "\u3000"):
+            with self.subTest(device=bad):
+                status, output = self.invoke(device=DEVICE + bad + "extra")
+                self.assertEqual((status, self.calls), (2, 0), output)
+
+    def test_unreadable_subtree_is_not_silently_omitted(self):
+        self.write("a", b"x")
+        self.write("blocked/b", b"y")
+        scan = os.scandir
+
+        def guarded(path):
+            if Path(path) == self.local / "blocked":
+                raise PermissionError("test: unreadable subtree")
+            return scan(path)
+
+        with patch.object(os, "scandir", guarded):
+            for mode in ((), ("--per-file",), ("--verify-only",)):
+                status, output = self.invoke(mode=mode)
+                self.assertEqual((status, self.calls), (1, 0), output)
+                self.assertIn("unreadable subtree", output)
+
+    def test_unreadable_later_file_is_detected_before_earlier_files_ship(self):
+        self.write("a", b"first")
+        self.write("b", b"second")
+        original_open = Path.open
+
+        def guarded(path, *args, **kwargs):
+            if path == self.local / "b":
+                raise PermissionError("test: unreadable file")
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", guarded):
+            for mode in ((), ("--per-file",)):
+                status, output = self.invoke(mode=mode)
+                self.assertEqual((status, self.calls), (1, 0), output)
+                self.assertIn("unreadable file", output)
+
+    def test_changed_since_enumeration_is_refused_before_any_command(self):
+        self.write("a", b"x")
+        scan = push_tree.local_tree
+
+        def changed(*args, **kwargs):
+            result = scan(*args, **kwargs)
+            path = self.local / "a"
+            stamp = path.stat().st_mtime + 20
+            os.utime(path, (stamp, stamp))
+            return result
+
+        with patch.object(push_tree, "local_tree", changed):
+            for mode in ((), ("--per-file",), ("--verify-only",)):
+                status, output = self.invoke(mode=mode)
+                self.assertEqual((status, self.calls), (1, 0), output)
+                self.assertIn("source changed", output)
+
+    def test_short_source_reads_never_stage_a_partial_piece(self):
+        self.write("a", b"hello")
+        original_open = Path.open
+
+        class ShortReader(io.BufferedReader):
+            def read(self, n=-1):
+                return super().read(n)[:-1]
+
+        def short_open(path, *args, **kwargs):
+            if path == self.local / "a":
+                return ShortReader(original_open(path, "rb", buffering=0))
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", short_open):
+            status, output = self.invoke()
+            self.assertEqual((status, self.calls), (1, 0), output)
+            status, output = self.invoke("--per-file")
+            self.assertEqual(status, 1, output)
+            self.assertIn("short read", output)
+            self.assertEqual(self.phone.pieces(), [])
+            self.assertFalse(any(line.startswith("mv ") for kind, line in self.phone.events if kind == "cmd"))
+
+    def test_short_archive_read_is_refused_before_first_piece(self):
+        self.write("a", b"hello")
+
+        class ShortArchive(io.BytesIO):
+            def read(self, n=-1):
+                return super().read(n)[:-1]
+
+        with patch.object(tempfile, "TemporaryFile", ShortArchive):
+            status, output = self.invoke()
+        self.assertEqual((status, self.calls), (1, 0), output)
+        self.assertIn("short read", output)
+
+    def test_change_during_transfer_prevents_unpack_or_move(self):
+        self.write("a", b"hello")
+
+        def stage(_, data):
+            self.phone.deliver(data, "piece")
+            path = self.local / "a"
+            stamp = path.stat().st_mtime + 20
+            os.utime(path, (stamp, stamp))
+            return True
+
+        with patch.object(devpush, "push", side_effect=stage):
+            for mode in ((), ("--per-file",)):
+                status, output = self.invoke(mode=mode)
+                self.assertEqual(status, 1, output)
+                self.assertIn("source changed", output)
+                self.assertNotIn(push_tree.ARCHIVE, self.phone.files)
+                self.assertNotIn(f"{DEVICE}/a", self.phone.files)
+                self.assertFalse(any(line.startswith(("untar ", "mv "))
+                                     for kind, line in self.phone.events if kind == "cmd"))
 
 
 class PieceTests(Base):
@@ -353,6 +517,50 @@ class SkipAndResendTests(Base):
         self.assertEqual(status, 0, output)
         self.assertEqual(self.on_phone("a"), b"1234567")
         self.assertIn("1 files pushed, 0 already in place", output)
+
+    def test_stale_piece_is_never_renamed_after_cleanup_fails(self):
+        self.write("短文.txt", b"abc")
+        self.phone.dirs.add(DEVICE)
+        self.phone.files[f"{DEVICE}/短文.txt"] = bytearray(b"original")
+        self.phone.files[push_tree.TEMP] = bytearray(b"stale-tail")
+        annsh = self.phone.annsh
+
+        def no_cleanup(words, out):
+            if words[0] == "rm":
+                out.append(f"rm {words[1]}: Permission denied")
+                return 1
+            return annsh(words, out)
+
+        with patch.object(self.phone, "annsh", side_effect=no_cleanup):
+            status, output = self.invoke("--force")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(self.on_phone("短文.txt"), b"original")
+        self.assertEqual(self.phone.pieces(), [])
+        self.assertIn("Permission denied", output)
+        status, output = self.invoke("--force")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.on_phone("短文.txt"), b"abc")
+
+    def test_incomplete_directory_cannot_verify_or_skip_a_same_sized_file(self):
+        self.write("短文.txt", b"new")
+        self.phone.dirs.add(DEVICE)
+        self.phone.files[f"{DEVICE}/短文.txt"] = bytearray(b"old")
+        original = self.phone.run
+        for code, warning in [(3, ""), (0, "rsh: annsh 31 dropped 5 lines after the first 600\n")]:
+            def partial(command, **kwargs):
+                reply = original(command, **kwargs)
+                if command[3:4] == ["ls"]:
+                    reply.returncode = code
+                    reply.stderr = warning
+                return reply
+
+            with patch.object(self.phone, "run", side_effect=partial):
+                for mode in (("--verify-only",), ("--per-file",), ("--per-file", "--force")):
+                    status, output = self.invoke(mode=mode)
+                    self.assertEqual(status, 1, (code, warning, mode, output))
+                    self.assertNotIn("verified: all", output)
+                    self.assertEqual(self.phone.pieces(), [])
+                    self.assertEqual(self.on_phone("短文.txt"), b"old")
 
     def test_longer_leftover_temporary_file_is_removed_first(self):
         self.write("a", b"short")
@@ -448,7 +656,7 @@ class FailureTests(Base):
         self.assertEqual((status, self.calls), (2, 0))
         self.assertIn("cannot send has blank.mbn: blank in the path", output)
         self.assertIn("cannot send empty.mbn: empty file", output)
-        status, output = self.invoke(mode=())
+        status, output = self.invoke("--verify-only", mode=())
         self.assertEqual((status, self.calls), (2, 0))
         self.assertIn("cannot send has blank.mbn: blank in the path", output)
         self.assertNotIn("empty.mbn", output)
@@ -487,7 +695,7 @@ class ChannelTests(Base):
         def serve_pushes():   # what run-auto.py's serve_pushes does with each request
             while not stop.is_set():
                 for request in sorted(run.glob("push-request-*.txt")):
-                    piece = Path(request.read_text().strip())
+                    piece = Path(request.read_text(encoding="utf-8").strip())
                     request.unlink()
                     self.phone.deliver(piece.read_bytes(), "piece")
                     served.append(piece.stat().st_size)
@@ -496,10 +704,12 @@ class ChannelTests(Base):
                     reply.with_suffix(".tmp").rename(reply)
                 time.sleep(0.02)
 
+        temp = self.tmp / "分块 🎵"
+        temp.mkdir()
         server = threading.Thread(target=serve_pushes)
         server.start()
         try:
-            with patch.object(devpush, "PIECE", 8):
+            with patch.object(devpush, "PIECE", 8), patch.object(tempfile, "tempdir", str(temp)):
                 status, output = self.invoke(target=round_dir)
         finally:
             stop.set()
@@ -516,8 +726,31 @@ class ArchiveTests(Base):
         return [line for kind, line in self.phone.events if kind == "cmd"]
 
     def members(self):
-        with tarfile.open(fileobj=io.BytesIO(self.phone.archives[-1])) as tar:
+        with tarfile.open(fileobj=io.BytesIO(self.phone.archives[-1]), encoding="utf-8", errors="strict") as tar:
             return {info.name.rstrip("/"): info for info in tar.getmembers()}
+
+    def test_utf8_and_spaces_reach_the_unpacker_but_not_annsh_commands(self):
+        self.local = self.tmp / "本机 文件夹"
+        rel = "中文 资料/" + "甲" * 16 + " 目录/" + "文件 " + "乙" * 16 + ".txt"
+        payload = self.write(rel, "正文".encode("utf-8"))
+        (self.local / "空 目录").mkdir()
+        status, output = self.invoke()
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.commands(), [f"pull {push_tree.ARCHIVE}", f"untar {push_tree.ARCHIVE} {DEVICE}"])
+        self.assertEqual(self.on_phone(rel), payload)
+        self.assertIn(f"{DEVICE}/空 目录", self.phone.dirs)
+
+    def test_archive_can_consist_of_directories_alone(self):
+        (self.local / "资料 1/空目录").mkdir(parents=True)
+        self.write(".DS_Store", b"finder")
+        for flag in ("--per-file", "--verify-only"):
+            status, output = self.invoke(flag)
+            self.assertEqual((status, self.calls), (2, 0), output)
+        status, output = self.invoke()
+        self.assertEqual(status, 0, output)
+        self.assertIn("0 files and 2 directories", output)
+        self.assertIn(f"{DEVICE}/资料 1/空目录", self.phone.dirs)
+        self.assertNotIn(push_tree.ARCHIVE, self.phone.files)
 
     def test_tree_with_empty_file_and_directory_goes_in_three_round_trips(self):
         data = {rel: self.write(rel, payload) for rel, payload in

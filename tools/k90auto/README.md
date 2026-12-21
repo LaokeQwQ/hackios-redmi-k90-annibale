@@ -108,10 +108,22 @@ python3 tools/k90auto/push-tree.py - 本机目录 /private/var/annibale/baseband
 - 核对：`untar` 最后一行给出文件数、目录数、数据字节数、归档字节数和归档的 CRC-32，主机与发出的归档逐项比对，全部一致才以 0 退出，所以传输内容也得到了校验。旧根镜像的 annsh 没有 `untar` 时，工具删除已传的归档并提示改用 `--per-file`。
 - 逐文件传输（`--per-file`）：远端先 `mkdir -p` 目标目录和各级子目录，每个文件分片经 `pull /private/var/tmp/annibale-tpiece 偏移` 写进临时文件，到齐后 `mv` 到目标路径，再按目录 `ls` 核对大小。远端已有且大小一致的文件跳过，`--force` 全部重传。空文件无法发送（loader 拒收长度为 0 的推送）。
 - `--verify-only`：按目录列出远端文件，逐个核对大小，不发送任何内容。annsh 没有哈希命令，这一项和逐文件传输只核对大小，输出最后一行会注明。
-- 限制：目标目录须在 `/private/var` 下，与临时文件同在数据卷，`rename` 才能成功；归档传输期间数据卷要同时放下归档和解出的文件。`pull` 一行不超过 119 字节，`mkdir`、`mv`、`untar` 较长时经收件区发送，这时没有待取的分片。路径不得含空白（annsh 按空白分词），名字须能放进 ustar 的前缀 155 字节加名字 100 字节，`.DS_Store` 不推送。参数错误或轮次已结束时以 2 退出，名字放不进归档时以 1 退出，这几种情况都不发设备命令。
+- 限制：目标目录须在 `/private/var` 下，与临时文件同在数据卷，`rename` 才能成功；归档传输期间数据卷要同时放下归档和解出的文件。`pull` 一行不超过 119 字节，`mkdir`、`mv`、`untar` 较长时经收件区发送，这时没有待取的分片。本机路径和归档成员可含普通空格。设备目标、逐文件传输和按大小核对的路径不能含空白。UTF-8 名字须能放进 ustar 的前缀 155 字节加名字 100 字节，`.DS_Store` 不推送。参数错误或轮次已结束时以 2 退出，名字放不进归档时以 1 退出，这几种情况都不发设备命令。
 - 速度：`kernel-12377-s2h-s2h` 与 `kernel-12377-s2n-s2n` 两轮的 `commands.jsonl` 中，一个 15 MiB 分片的 `stage` 用时 0.43～0.52 s（约 30 MB/s），annsh 写入这一片用时 32～70 ms；每条 annsh 命令或每次推送的往返中位约 1 s，其中约 0.5 s 是 `run-auto.py` 主循环的固定休眠。逐文件传输每个文件 5 次往返，s2n 推送 323 个传感器小文件平均每个 4.6～5.1 s，s2h 推送基带镜像合计 1.9 MB/s。`run-auto.py` 现在在休眠期间发现请求即提前处理；归档传输的实测速度待上机补充。
 
 `devpush.py` 的 `push_archive` 与 `push_tree` 实现两种传输，`push-weights.py` 也调用 `push_tree`；设备侧解包在 [`annsh_untar.inc`](../../hackios-xnu-userland/userland/src/apps/annsh_untar.inc)。离线检查为 `python3 tools/k90auto/tests/test-push-tree.py`：用模拟的 annsh 与 fastboot 覆盖两种传输的分片、跳过与重传、各类失败的退出码、三种通道，以及 `push-weights.py` 经 `devpush.py` 的推送与核对；模拟手机的 `untar` 运行本机编译的 `annsh_untar.inc`。`hackios-xnu-userland/tools/tests/test-annsh-untar.py` 在 ASan／UBSan 下检查解包规则。
+
+### 3.2 Windows 双向文件传输
+
+`push-tree.py` 和 `fetch.py` 共用现有开发通道，要求启用对应的 loader 和 annsh，无法代替 Windows 资源管理器或 iTunes 配对。两端采用 UTF-8，逐文件上传遇到临时文件清理失败、目录输出被截断或源文件变化会停止。下载使用目标所在卷的私有目录，验证成功后才替换目标。检查失败时，已连续收到的前缀可能保存在 `OUT.partial`。
+
+仅做离线复测时，在项目根目录运行以下命令。Windows 下的 POSIX 解包器用例在 WSL 中执行。
+
+```sh
+python3 -B tools/k90auto/tests/test-push-tree.py
+python3 -B tools/k90auto/tests/test-fetch-health.py
+python3 -B tools/k90auto/tests/test-rsh-temp.py
+```
 
 ## 4. 判读
 
@@ -169,6 +181,16 @@ python3 tools/k90auto/ui-health.py docs/progress/evidence/k90auto/RUN/device-*.l
 `--process Preferences` 等参数增加预期进程。退出码 0 表示进程状态已观察到且未检出上述故障，2 表示失败，3 表示需要审阅；显示内容、手势与帧率另行验收。离线检查为 `python3 tools/k90auto/test-ui-health.py`。
 
 ## 7. payload 打包
+
+基础构建 `userland/build.sh` 默认只处理指定任务，顶层 `package.py` 默认再补齐按需任务。两个入口显式设置 `REST` 时都只接受 `0` 或 `1`。使用下面的实验时，基础构建保持默认，顶层打包保留 `REST=1`。每个开关默认关闭，分别试验，关闭后重新生成对应阶段的文件。
+
+| 开关 | 构建阶段 | 核对内容 |
+| --- | --- | --- |
+| `POWERLOG_TRIAL=1` | 顶层打包 | 匹配新版 SMC 的内核，允许按需启动 PerfPowerServices。检查数据库时间跨度和后台占用。 |
+| `SCREEN_TIME_EVENTS=1` | 顶层打包 | 保留原生迁移、设置变化、应用注册和时钟通知。页面显示和应用归因需要单独核对。 |
+| `USB_DEVICE_EVENTS=1` | 基础构建与顶层打包同时设置 | 保留设备事件和 configd 启动条件。开关变化时重建基础目录，不能凭任务存在判断 USB 已枚举。 |
+
+启动参数 `bt_baud` 可省略，也可显式指定 `115200` 或 `3000000`。保留默认速率，高速仅供对照。性能悬浮窗参数 `fb_overlay` 接受 `0` 关闭、`1` 性能、`2` 电池与亮屏统计。详见[源码预览验证记录](../../docs/progress/2026-12-21-offline-host-fixes.md)。
 
 `package.py` 组装 iOS 26 根盘：用 xcrun clang 编译 shim、Metal 驱动（`hackios-xnu-kernel/tools/userland-driver/`）和 SpringBoard 适配库等 arm64e 库，把 `build-air.py` 签好名的 AIR 库与这些库装进根盘副本，写入 `etc/inject.conf`、backboardd 的 `ANNIBALE_SB_METAL=1` 与 `etc/rc.jobs`，补上 `jobs/` 里的 launchd 任务，用 `mkapfs.py` 打包，最后逐文件回读校验并把哈希写进 `manifest.json`。从工作区根目录运行 `python3 tools/k90auto/package.py`。
 
@@ -303,7 +325,8 @@ python3 tools/k90auto/respin.py docs/progress/evidence/k90auto/kernel-NAME-LABEL
 - `--require-wifi` 在冷启动解锁后等待 `en0` 链路、IPv4 和 IPv4 默认路由，失败时跳过操作并返回非零。已有留机轮用 `wifi-ready.py ROUND_DIR` 执行相同检查；报告写到 `run/wifi-ready-*.json`，其中只有状态和耗时。
 - `idle-sample.py ROUND_DIR --seconds 60` 在区间两端各获取一次电量计、CPU 中断计数和进程 CPU 时间，保存到 `run/idle-sample-*.json`。先确认屏幕状态并等启动活动结束；只按相同亮度、供电和开机时长比较。USB 接着时，电池电流只反映电池端电流。
 - 支持 `c4_call_us` 的内核还会输出各核成功执行 C4 调用的累计耗时。`idle-sample.py` 记录区间增量 `c4_call_us_by_cpu`。计时在 XNU 发出调用前后取样，包含固件和虚拟机开销。
-- 加 `--power` 在内核内存记录 USB 输入和电池电流，采样前须关闭磁盘跟踪。只有样本覆盖采样区间、相邻读数间隔不超过 7 秒、USB 读数有效且电池全程满电停充时，才给出平均功率。其余情况保留原始样本。电池电流为负时，把放电功率计入估算负载。
+- 加 `--power` 在内核内存记录 USB 输入和电池电流，采样前须关闭磁盘跟踪。只有样本覆盖采样区间、相邻读数间隔不超过 7 秒、USB 读数有效且电池全程满电停充时，才给出平均功率。其余情况保留原始样本。
+- 平均功率按相邻样本的 `uptime_ms` 间隔做梯形积分，再除以首末样本间的时长；不向区间外推算。报告用 `power_average_method=trapezoid_uptime_ms` 标识这一口径，避免把较密的轮询误算为更长的时段。电池电流为负时，把放电功率计入估算负载。
 - 加 `--wifi-rings` 读取支持 `kern.annibale.wifi_rings` 的内核。`timeout` 是定时等待结束后的扫描，`signal` 是发送或停机等软件事件触发的扫描，`irq` 是由 CE/DP 中断处理函数触发的扫描，`other` 是首轮或不等待就继续的扫描。`work` 是 ath12k 给出的 DP 预算用量，不含所有 CE 与发送完成事件。
 - 加 `--ufs` 记录 UFS 控制器的中断、请求和读写字节增量。加 `--process-io` 通过 `annsh ps io` 读取 XNU 记到各进程名下的读写字节和逻辑写入量，两次读数按进程 PID 和启动时刻匹配。进程计数不含归到内核的全部 I/O，也不覆盖只在区间内短暂运行的进程。
 - 复用载荷做长时间待机对照前，先核对所需计数是否可读。使用 `--process-io` 时，先运行 `rsh.py ROUND_DIR 'ps io'` 检查输出有 `io` 记录；旧辅助盘上的 `annsh` 可能只输出普通进程表。采样只需控制器负载时，保留 `--ufs` 即可。

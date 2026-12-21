@@ -4,6 +4,7 @@ import base64
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -142,7 +143,7 @@ class FetchTests(unittest.TestCase):
                     self.assertEqual([c.args[0][-1] for c in calls], ["0"] + ["3"] * attempts)
 
     def test_partial_write_failure_keeps_original_diagnostic_and_status(self):
-        with patch.object(fetch.Path, "write_bytes", side_effect=OSError("write denied")):
+        with patch.object(fetch.Path, "replace", side_effect=OSError("write denied")):
             status, data, partial, output, calls = self.invoke([reply("cat 3 YWJj\n")] * 4)
         self.assertEqual(status, 1)
         self.assertIsNone(data)
@@ -173,6 +174,100 @@ class FetchTests(unittest.TestCase):
         self.assertIsNone(partial)
         self.assertNotIn("incomplete", output)
         self.assertEqual([c.args[0][-1] for c in calls], ["0", "48", "96"])
+
+    def test_utf8_round_and_transfer_with_legacy_windows_pipes(self):
+        # Exercise the real child process boundary, but only with this offline stand-in.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "fetch.py").write_bytes((HERE / "fetch.py").read_bytes())
+            (root / "rsh.py").write_text(
+                "import sys\n"
+                "if sys.argv[2] == 'outbox':\n"
+                "    print('unavailable:', sys.argv[3])\n"
+                "    sys.exit(1)\n"
+                "assert sys.argv[2] == 'cat' and sys.argv[4] == '0'\n"
+                "print('cat 0 AP8=')\n"
+                "print('cat end 2 next 2')\n", encoding="utf-8")
+            (root / "run").mkdir()
+            (root / "run/reboot.json").write_text(
+                '{"left":"running-held","note":"\u4e2d\u6587"}', encoding="utf-8")
+            device = "/tmp/\u58f0\u97f3\U0001f3b5.raw"
+            target = root / "\u5bfc\u51fa \U0001f3b5.raw"
+            env = dict(os.environ, PYTHONIOENCODING="cp936", PYTHONUTF8="0", PATH="")
+            result = subprocess.run([sys.executable, "fetch.py", ".", device, str(target)],
+                                    cwd=root, env=env, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"unavailable: {device}", result.stderr.decode("utf-8"))
+            self.assertIn(f"{device}: 2 bytes to {target}", result.stdout.decode("utf-8"))
+            self.assertEqual(target.read_bytes(), b"\x00\xff")
+
+    def test_source_must_keep_declared_size(self):
+        for size in (3, 5, 10):
+            status, data, partial, output, _ = self.invoke([
+                reply("cat 0 YWJj\ncat end 6 next 3\n"),
+                reply(f"cat end {size} next 3\n")], b"old")
+            self.assertEqual((status, data, partial), (1, b"old", b"abc"))
+            self.assertIn("size changed", output)
+
+    def test_ambiguous_footer_is_not_a_complete_file(self):
+        self.assert_rejected(reply("cat end 0 next 0\ncat end 0 next 0\n"), "duplicate footer")
+        self.assert_rejected(reply("cat end 3 next 3\ncat 0 YWJj\n"), "after footer")
+
+    def test_local_commit_failure_preserves_destination(self):
+        with patch.object(fetch.Path, "replace", side_effect=OSError("target busy")):
+            status, data, partial, output, _ = self.invoke([reply("cat end 0 next 0\n")], b"old")
+        self.assertEqual((status, data, partial), (1, b"old", None))
+        self.assertIn("target busy", output)
+
+    def test_bad_path_never_sends_a_different_name(self):
+        for path in ("/tmp/a b", "/tmp/a\nb", "/tmp/a\tb"):
+            with patch.object(fetch.sys, "argv", ["fetch.py", "-", path, "unused"]), \
+                    patch.object(fetch.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(fetch.main(), 1)
+                run.assert_not_called()
+
+    def test_fast_path_is_private_and_never_uses_stale_or_short_files(self):
+        for mode in ("ok", "stale", "failed", "short", "missing", "no-log", "wrong-path"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / "音频 01.raw"
+                target.write_bytes(b"old")
+                for suffix in (".log", ".staged"):
+                    (root / (target.name + suffix)).write_bytes(b"mine")
+                commands = []
+
+                def transfer(*args):
+                    commands.append(args[0])
+                    if args[0] == "get_staged":
+                        dest = Path(args[1])
+                        self.assertEqual(dest.parent.parent.resolve(), root.resolve())
+                        self.assertFalse(dest.exists())
+                        if dest.name == "snapshot.log":
+                            log = "outbox: 3 bytes for the host at 0x10\n"
+                            if mode == "stale":
+                                log += "outbox: 5 bytes for the host at 0x20\n"
+                            dest.write_text(log, encoding="utf-8")
+                            if mode == "no-log":
+                                return reply("", 1)
+                        elif mode != "missing":
+                            dest.write_bytes(b"ab" if mode == "short" else b"abc")
+                            if mode == "failed":
+                                return reply("", error="FAILED")
+                    return reply("")
+
+                remote = "/wrong" if mode == "wrong-path" else "/test"
+                with patch.object(fetch.sys, "argv", ["fetch.py", "-", "/test", str(target)]), \
+                        patch.object(fetch, "fastboot", side_effect=transfer), \
+                        patch.object(fetch, "rsh", side_effect=[
+                            reply(f"outbox {remote}: 3 of 3 bytes\n"), reply("cat 0 eHl6\ncat end 3 next 3\n")]), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(fetch.main(), 0)
+                self.assertEqual(target.read_bytes(), b"abc" if mode == "ok" else b"xyz")
+                self.assertEqual(commands.count("get_staged"), 0 if mode == "wrong-path" else
+                                 1 if mode in ("no-log", "stale") else 2)
+                for suffix in (".log", ".staged"):
+                    self.assertEqual((root / (target.name + suffix)).read_bytes(), b"mine")
+                self.assertEqual(len(list(root.iterdir())), 3)
 
     def test_empty_file_is_valid(self):
         status, data, partial, output, calls = self.invoke([reply("cat end 0 next 0\n")])

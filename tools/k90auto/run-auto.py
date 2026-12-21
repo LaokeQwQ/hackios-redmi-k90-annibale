@@ -541,7 +541,7 @@ def follow_command(seq):
 def serve_commands():
     """Send the commands rsh.py left, oldest first, and read the log when their output is due."""
     for request in sorted(run.glob("cmd-request-*.txt")):
-        text = request.read_text().strip()
+        text = request.read_text(encoding="utf-8").strip()
         request.unlink()
         if not text or len(text.encode("utf-8")) > 119 or "\n" in text or "\r" in text:
             record = {"rc": 2, "output": "command must be one line of 1 to 119 UTF-8 bytes"}
@@ -551,8 +551,11 @@ def serve_commands():
         match = re.search(r"^\(bootloader\) (\d+)\s*$", record["output"], re.M)
         seq = int(match.group(1)) if match and record["rc"] == 0 and "FAILED" not in record["output"] else None
         reply = run / request.name.replace("cmd-request-", "cmd-reply-").replace(".txt", ".json")
-        reply.write_text(json.dumps({"text": text, "seq": seq, "rc": record["rc"],
-                                     "output": record["output"]}) + "\n")
+        # rsh reads the reply as soon as the name appears. Publish complete JSON only.
+        temp = reply.with_suffix(".tmp")
+        temp.write_text(json.dumps({"text": text, "seq": seq, "rc": record["rc"],
+                                    "output": record["output"]}) + "\n", encoding="utf-8")
+        temp.replace(reply)
         if seq is not None and not follow_command(seq):
             command_reads.extend((time.monotonic() + after, seq) for after in CMD_FOLLOW_SECONDS)
     for due in sorted(item for item in command_reads if item[0] <= time.monotonic()):
@@ -570,13 +573,16 @@ def requests_waiting():
 def serve_pushes():
     """Put each file a push request names into the running kernel's inbox, oldest first."""
     for request in sorted(run.glob("push-request-*.txt")):
-        path = request.read_text().strip()
+        path = request.read_text(encoding="utf-8").strip()
         request.unlink()
         pushed = call(["oem", "push"], 8, False)
         staged = call(["stage", path], 60, False) if pushed["rc"] == 0 and "FAILED" not in pushed["output"] else pushed
         ok = staged["rc"] == 0 and "FAILED" not in staged["output"]
         reply = run / request.name.replace("push-request-", "push-reply-").replace(".txt", ".json")
-        reply.write_text(json.dumps({"path": path, "ok": ok, "output": staged["output"][-300:]}) + "\n")
+        temp = reply.with_suffix(".tmp")
+        record = {"path": path, "ok": ok, "output": staged["output"][-300:]}
+        temp.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        temp.replace(reply)
 
 
 def take_shot(elapsed):

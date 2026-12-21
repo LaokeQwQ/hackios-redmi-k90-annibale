@@ -4,7 +4,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-from statistics import mean
 import subprocess
 import sys
 import time
@@ -136,19 +135,31 @@ def power_report(text, duration_s):
     if any(gap <= 0 for gap in gaps):
         raise ValueError("battery power sample uptime did not increase")
     rows = [dict(zip(fields, row)) for row in values]
+    # The gauge can map a raw SoC below 100 to a displayed full charge.
     full = [row for row in rows if row["ext"] == 1 and row["status"] == BATTERY_STATUS_FULL
+            and row["shown"] == 100
             and min(row["usb_uV"], row["usb_uA"], row["battery_uV"]) > 0]
+    # Allow one missing poll at each edge, but never lose more than half
+    # the requested interval (notably for the minimum 15 s capture).
+    minimum_span_ms = max(duration_s * 1000 - 2 * POWER_MAX_GAP_MS, duration_s * 500)
     span = sum(gaps)
     max_gap = max(gaps, default=0)
     result = {"samples": rows, "full_valid_samples": len(full), "sample_span_ms": span,
               "max_sample_gap_ms": max_gap,
               "full_usb_window": (1 < len(full) == len(rows) < int(info[2]) and max_gap <= POWER_MAX_GAP_MS
-                                  and span >= duration_s * 1000 - 2 * POWER_MAX_GAP_MS)}
+                                  and span >= minimum_span_ms)}
     if result["full_usb_window"]:
         usb = [row["usb_uV"] * row["usb_uA"] / 1e12 for row in rows]
         battery = [row["battery_uV"] * row["battery_uA"] / 1e12 for row in rows]
-        result.update(usb_w=round(mean(usb), 3), battery_w=round(mean(battery), 3),
-                      estimated_load_w=round(mean(usb) - mean(battery), 3),
+        # The gauge mixes 1 s follow-ups and 5 s polls. Integrate only between
+        # valid readings, using monotonic uptime rather than the calendar clock.
+        def average(watts):
+            return sum((a + b) * dt for a, b, dt in zip(watts, watts[1:], gaps)) / (2 * span)
+
+        usb_w, battery_w = average(usb), average(battery)
+        result.update(usb_w=round(usb_w, 3), battery_w=round(battery_w, 3),
+                      estimated_load_w=round(usb_w - battery_w, 3),
+                      power_average_method="trapezoid_uptime_ms",
                       usb_range_w=[round(min(usb), 3), round(max(usb), 3)])
     return result
 

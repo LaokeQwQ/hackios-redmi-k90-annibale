@@ -36,7 +36,7 @@ import sys
 import zlib
 
 import package_video
-from package_diagnostics import enabled_probes, extension_environment
+import package_diagnostics as diagnostics
 
 HERE = Path(__file__).resolve().parent        # tools/k90auto/
 REPO = HERE.parents[1]
@@ -142,7 +142,7 @@ WIFI_CONTROL_LINES = ["d\t755\t0\t0\t/private/var/preferences/SystemConfiguratio
 # userland/build.sh's staging directory; xpc/launchd.plist is there only when it ran with IOS=../ios26
 BASE = SRC_ROOT / "userland/root" if (SRC_ROOT / "userland/root").is_dir() else USERLAND_DIR / "userland/root"
 TOOLS = WORKSPACE / "tools/apfs"
-LOG_PROBES = enabled_probes(os.environ)
+LOG_PROBES = diagnostics.enabled_probes(os.environ)
 # libannibale-ax.dylib (userland/src/inject/ax.m): dumps UI frames on com.annibale.ax for ui.py;
 # release builds pass AX="" to omit it. libannibale-statusbar.dylib (statusbar26.m): widens the
 # status bar gap by 12 pt in each named GUI process (docs/analysis/2026-11-02-status-bar-layout.md).
@@ -161,7 +161,7 @@ POSTER_METAL = os.environ.get("POSTER_METAL", "1") == "1"
 TOUCH_LAT = os.environ.get("TOUCH_LAT") == "1"
 SB26_EXTRA = os.environ.get("SB26_EXTRA", "").split()
 # The per-executable environment is read by inject_app.c or inject_posterboard.c.
-EXT_ENV = extension_environment(os.environ)
+EXT_ENV = diagnostics.extension_environment(os.environ)
 INJECT = (
     "/annibale/lib/libannibale-sbmetal-experiment.dylib SpringBoard backboardd" +
     (" iconservicesagent" if os.environ.get("ICON_METAL", "1") == "1" else "") +
@@ -288,27 +288,15 @@ JOB_USERS = {"com.apple.mobile.installd.plist": "root"}
 # RunAtLoad off puts its first start at about 120 s, after that registration.
 LATE_JOBS = {"com.apple.chronod.plist": {"StartInterval": 120}}
 JOBS_DIR = HERE / "jobs"
-# REST=1 registers the rest of iOS 26's jobs, each started only when something looks up one of its
-# Mach services: userland/mkjobs.py --rest, with its DENY list, gives every LaunchDaemon and
-# LaunchAngel that has a Mach service and a program on the system image, with RunAtLoad, KeepAlive
-# and the other start triggers taken out. A job whose label or one of whose services is registered
-# already is left out. Without them a client of a missing service gets an invalid connection at once,
-# and some clients reconnect at once, without a pause: on kernel-12377-cmd24-xpc1 SpringBoard's main
-# thread rebuilt its Sleep.framework connection to com.apple.sleepd.sleepserver, and MapKit's
-# snapshot service its GeoServices connection, for as long as the round lasted. The iOS 16.5 desktop
-# ran on the same kind of set (388 jobs, docs/analysis/2026-10-28-ios26-icon-model-and-launchd-cache.md §2).
-# On by default, REST=0 turns it off: kernel-12377-cmd32-bo2 was packed without it by mistake and
-# spent 57% of four processors on those reconnects (launchd, MapKit's snapshot service,
-# appprotectiond), ran its cores at 3 GHz, reached 77 C and dropped the GPU to 160 MHz.
-REST = os.environ.get("REST", "1") == "1"
+# Keep native Mach services available on demand. Missing services can send clients into
+# reconnect loops (cmd32-bo2: 57% of four CPUs and 77 C); REST=0 is for comparisons.
+# mkjobs.py --rest removes persistent triggers and keeps selected native events.
+REST = diagnostics.rest_enabled(os.environ)
 REST_DIR = OUT / "rest-jobs"
-# mkjobs.py's DENY was written on iOS 16.5; for this boot it changes in two places.
-# - com.apple.dmd is let through. DeviceManagement's clients reconnect to it without a pause when
-#   it is not registered: on kernel-12377-cmd24-rest1 appprotectiond and ScreenTimeAgent each spent
-#   about a fifth of a processor in Catalyst's connection code, both with dmd denied.
-# - PerfPowerServices is left out. On the same round it spent half a processor inside a
-#   dispatch_once that walks the SMC keys (libSMC SMCGetKeyFromIndex, PowerlogLiteOperators), which
-#   this kernel's SMC does not end.
+# Missing dmd caused repeated ScreenTimeAgent and appprotectiond reconnects. Conversely
+# PerfPowerServices previously spun enumerating SMC keys: trial on demand only, with the
+# matching kernel. See docs/analysis/2026-10-31-launchd-jobs-and-boot-cpu.md.
+SERVICE_TRIALS = diagnostics.service_trials(os.environ, REST)
 # REST_ALLOW="word ..." lets more of DENY through for one round. duetexpertd is the candidate for the
 # wallpaper: it serves com.apple.proactive.FaceSuggestions.xpc, and on kernel-12377-cmd40-bo16
 # PosterBoard's gallery update got 4099 (connection invalid) from it and every extension's
@@ -332,7 +320,9 @@ BLUETOOL_SOURCES = ["userland/src/services/bluetool.c"]
 BLUETOOL_FLAGS = ["-Os", "-Wall", "-Wextra", "-Werror", "-fblocks"]
 REST_TRIAL = (os.environ.get("REST_ALLOW", "").split() + (["audio"] if AUDIO else []) + (["bluetooth"] if BLUETOOTH else []))
 REST_ALLOW = ["com.apple.dmd"] + REST_TRIAL
-REST_DENY = ["com.apple.PerfPowerServices", "com.apple.syncdefaultsd"]
+REST_DENY = ["com.apple.syncdefaultsd"]
+if not SERVICE_TRIALS["powerlog_trial"]:
+    REST_DENY.insert(0, diagnostics.POWER_JOB)
 # BB_PATCH_COMM_CENTER stages the mkcommcenter.py copy of the stock CommCenter at lib/CommCenter and points both
 # com.apple.CommCenter jobs at it in add_rest_jobs. Default on (device-verified 2026-12-12); BB_PATCH_COMM_CENTER=0 keeps the stock binary.
 BB_PATCH_COMM_CENTER = os.environ.get("BB_PATCH_COMM_CENTER", "1") == "1"
@@ -667,6 +657,7 @@ def add_rest_jobs(root, cache):
         labels.add(job["Label"])
         services |= set(job["MachServices"])
         added.append(path.name)
+    diagnostics.verify_service_trials(SERVICE_TRIALS, cache, lambda p: (root / p[1:]).read_bytes())
     (root / "xpc/launchd.plist").write_bytes(plistlib.dumps(cache, fmt=plistlib.FMT_BINARY))
     return cache, added
 
@@ -1106,6 +1097,7 @@ def main():
     assert bodies["/etc/rc.jobs"] == jobs
     assert plistlib.loads(bodies["/" + JOB]) == job
     cache = plistlib.loads(bodies["/xpc/launchd.plist"])
+    diagnostics.verify_service_trials(SERVICE_TRIALS, cache, bodies.__getitem__)
     assert cache["LaunchDaemons"][CACHE_KEY] == job, "the launchd cache and the job plist disagree"
     assert job["EnvironmentVariables"]["ANNIBALE_SB_METAL"] == "1"
     if ICON_METAL:
@@ -1147,6 +1139,8 @@ def main():
         "sources": sources,
         "openh264_archive_sha256": package_video.ARCHIVE_SHA256 if package_video.ARCHIVE else None,
         "package_video_sha256": sha(package_video.__file__),
+        "package_diagnostics_sha256": sha(diagnostics.__file__),
+        "service_trials": SERVICE_TRIALS,
         "jobs_source": {"path": str(JOBS_SOURCE.relative_to(WORKSPACE))
                         if JOBS_SOURCE.is_relative_to(WORKSPACE) else str(JOBS_SOURCE),
                         "sha256": sha(JOBS_SOURCE),

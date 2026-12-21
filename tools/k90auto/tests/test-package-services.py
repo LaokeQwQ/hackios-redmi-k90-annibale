@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Run the on-demand job packer in isolation. No mounts, daemons or device required."""
+import argparse
+from copy import deepcopy
+import importlib.util
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[3]
+SRC = ROOT / "tools/k90auto"
+sys.path.insert(0, str(SRC))
+import package_diagnostics as diag  # noqa: E402
+
+DAEMONS = Path("System/Library/LaunchDaemons")
+SETTINGS_AGENT = "com.apple.ScreenTimeSettingsAgent"
+CONFIG = "com.apple.configd"
+LOCAL = "com.apple.mobile.lockdown"
+LABELS = [diag.POWER_JOB, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG]
+
+
+def fixture(label):
+    job = dict(Label=label, ProgramArguments=["/usr/libexec/" + label], KeepAlive=True,
+               RunAtLoad=True, MachServices={label: True})
+    if label == LOCAL:
+        job.pop("KeepAlive")
+        job.pop("MachServices")
+        job["Sockets"] = dict(MyUnixSocket=dict(SockFamily="Unix", SockPathName="/var/run/lockdown.sock"),
+                              MyIPv4Socket=dict(SockFamily="IPv4", SockServiceName="62078"),
+                              MyIPv6Socket=dict(SockFamily="IPv6", SockServiceName="62078"))
+        match = dict(IOMatchAll=True, IOMatchLaunchStream=True, IOProviderClass="IOResources",
+                     IOPropertyMatch=dict(AppleUSBCableType="USBHost"))
+        job["LaunchEvents"] = {"com.apple.iokit.matching": {"com.apple.lockdown.USBHost": match}}
+    if label == CONFIG:
+        job["MachServices"]["com.apple.SystemConfiguration.USBDeviceConfig"] = True
+    if label == diag.POWER_JOB:
+        job["MachServices"] = dict.fromkeys(diag.POWER_ENDPOINTS, True)
+    if label in diag.SCREEN_ENDPOINTS:
+        job["MachServices"][diag.SCREEN_ENDPOINTS[label]] = True
+    if label in diag.SCREEN_EVENTS:
+        topic, names = diag.SCREEN_EVENTS[label]
+        group = "screenTime" if label == "com.apple.dmd" else "deviceActivity"
+        criteria = (dict(PostInstall=True, RequiresBuddyComplete=True, Priority="Maintenance")
+                    if topic == diag.MIGRATION else dict(SettingsGroups=[group]))
+        job["LaunchEvents"] = {topic: {name: criteria for name in names},
+                               "com.apple.notifyd.matching": {"other": {}}}
+    if label == diag.USAGE_AGENT:
+        job["LaunchEvents"][diag.NOTIFY].update({name: {"Notification": name} for name in diag.USAGE_NOTIFICATIONS})
+    return job
+
+
+def rejected(f, reason):
+    try:
+        f()
+    except ValueError as e:
+        assert reason in str(e), e
+        return
+    raise AssertionError(f"missing validation: {reason}")
+
+
+def exercise(root, source):
+    src = root / "tools/k90auto"
+    src.mkdir(parents=True)
+    for name in ("package.py", "package_video.py", "package_diagnostics.py"):
+        shutil.copyfile(SRC / name, src / name)
+    kernel = root / "hackios-xnu-kernel"
+    for name in ("userland", "ios26", "tools/apfs", "tools/mesa"):
+        (kernel / name).mkdir(parents=True)
+    driver = ROOT / "hackios-xnu-kernel/tools/userland-driver"
+    (kernel / "tools/userland-driver").symlink_to(driver, target_is_directory=True)
+    shutil.copyfile(ROOT / "hackios-xnu-userland/userland/mkjobs.py", kernel / "userland/mkjobs.py")
+    ios = kernel / "ios26/rootfs"
+    (ios / DAEMONS).mkdir(parents=True)
+    originals = {}
+    for label in [*LABELS, LOCAL]:
+        path = DAEMONS / (label + ".plist")
+        data = (source / path).read_bytes() if source else plistlib.dumps(fixture(label))
+        (ios / path).write_bytes(data)
+        job = originals[label] = plistlib.loads(data)
+        program = Path(job.get("Program") or job["ProgramArguments"][0]).relative_to("/")
+        if ".." in program.parts:
+            raise ValueError("unexpected program path")
+        (ios / program).parent.mkdir(parents=True, exist_ok=True)
+        (ios / program).touch()
+
+    def build(name, env, seed=None):
+        dest = root / name
+        (dest / "LaunchDaemons").mkdir(parents=True)
+        (dest / "xpc").mkdir()
+        with patch.dict(sys.modules, {"apfs": Mock()}), patch.dict(os.environ, env, clear=True):
+            spec = importlib.util.spec_from_file_location("package", src / "package.py")
+            package = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(package)
+            local = LOCAL + ".plist"
+            subprocess.run([sys.executable, str(kernel / "userland/mkjobs.py"), str(ios),
+                            str(dest / "LaunchDaemons"), LOCAL], check=True, stdout=subprocess.DEVNULL)
+            staged = plistlib.loads((dest / "LaunchDaemons" / local).read_bytes())
+            key = "/System/Library/LaunchDaemons/" + local
+            cache, added = package.add_rest_jobs(dest, {"LaunchDaemons": {key: staged, **(seed or {})}})
+        assert plistlib.loads((dest / "xpc/launchd.plist").read_bytes()) == cache
+        assert set(added) == {label + ".plist" for label in LABELS
+                              if label != diag.POWER_JOB or env.get("POWERLOG_TRIAL") == "1"}
+        bodies = {"/LaunchDaemons/" + n: (dest / "LaunchDaemons" / n).read_bytes() for n in [*added, local]}
+        diag.verify_service_trials(package.SERVICE_TRIALS, cache, bodies.__getitem__)
+        for key, job in cache["LaunchDaemons"].items():
+            assert plistlib.loads(bodies[key.removeprefix("/System/Library")]) == job
+            label = job["Label"]
+            assert job.get("MachServices") == originals[label].get("MachServices")
+            assert "RunAtLoad" not in job
+            if label == CONFIG and env.get("USB_DEVICE_EVENTS") == "1":
+                assert job["KeepAlive"] is True
+            else:
+                assert "KeepAlive" not in job
+            if label in diag.SCREEN_EVENTS:
+                topic, _ = diag.SCREEN_EVENTS[label]
+                retained = job.get("LaunchEvents", {}).get(topic)
+                expected = originals[label]["LaunchEvents"][topic] if env.get("SCREEN_TIME_EVENTS") == "1" else None
+                assert retained == expected
+            if label == diag.USAGE_AGENT:
+                notifications = job.get("LaunchEvents", {}).get(diag.NOTIFY, {})
+                names = diag.USAGE_NOTIFICATIONS if env.get("SCREEN_TIME_EVENTS") == "1" else ()
+                assert notifications == {n: originals[label]["LaunchEvents"][diag.NOTIFY][n] for n in names}
+        return package.SERVICE_TRIALS, cache, bodies
+
+    baseline = build("base", {})
+    assert baseline == build("disabled", {"POWERLOG_TRIAL": "0", "SCREEN_TIME_EVENTS": "0"})
+    trial = {"POWERLOG_TRIAL": "1"}
+    flags, cache, bodies = build("power", trial)
+    power = "/LaunchDaemons/" + diag.POWER_JOB + ".plist"
+    assert {p: b for p, b in bodies.items() if p != power} == baseline[2]
+    screen = build("screen", {"SCREEN_TIME_EVENTS": "1"})
+    assert len(screen[2]) == len(baseline[2])
+    assert sum(b != baseline[2][p] for p, b in screen[2].items()) == 4
+    rejected(lambda: build("no-rest", dict(trial, REST="0")), "requires REST")
+    rejected(lambda: build("invalid-rest", {"REST": "yes"}), "REST expects 0 or 1")
+    rejected(lambda: build("invalid", {"POWERLOG_TRIAL": "yes"}), "expects 0 or 1")
+    shared = {"other": {"Label": "other", "MachServices": {diag.POWER_ENDPOINTS[1]: True}}}
+    rejected(lambda: build("conflict", trial, shared), "missing or disabled")
+    rejected(lambda: diag.verify_service_trials(screen[0], baseline[1], baseline[2].__getitem__), "declarations")
+    rejected(lambda: diag.verify_service_trials(baseline[0], screen[1], screen[2].__getitem__), "stale Screen Time")
+    rejected(lambda: diag.verify_service_trials(baseline[0], cache, bodies.__getitem__), "stale PowerLog")
+    all_on = build("all-on", dict(trial, SCREEN_TIME_EVENTS="1", USB_DEVICE_EVENTS="1"))
+    assert len(all_on[2]) == len(baseline[2]) + 1
+    assert not any(label not in LABELS + [LOCAL] for label in
+                   [job["Label"] for job in all_on[1]["LaunchDaemons"].values()])
+
+    def check_damage(label, corrupt, reason):
+        enabled, altered, data = deepcopy(screen)
+        path = "/LaunchDaemons/" + label + ".plist"
+        job = altered["LaunchDaemons"]["/System/Library" + path]
+        corrupt(job)
+        data[path] = plistlib.dumps(job)
+        rejected(lambda: diag.verify_service_trials(enabled, altered, data.__getitem__), reason)
+
+    check_damage(diag.USAGE_AGENT, lambda j: j["LaunchEvents"][diag.NOTIFY].pop(diag.USAGE_NOTIFICATIONS[1]),
+                 "missing activity notifications")
+    check_damage(diag.USAGE_AGENT, lambda j: j["LaunchEvents"][diag.NOTIFY].update(other={}),
+                 "activity notifications")
+    check_damage("com.apple.ScreenTimeAgent",
+                 lambda j: next(iter(j["LaunchEvents"][diag.MIGRATION].values())).pop("RequiresBuddyComplete"),
+                 "migration criteria")
+    check_damage("com.apple.dmd",
+                 lambda j: next(iter(j["LaunchEvents"][diag.SETTINGS].values())).pop("SettingsGroups"),
+                 "settings group")
+    check_damage(SETTINGS_AGENT, lambda j: j["MachServices"].pop(diag.SCREEN_ENDPOINTS[SETTINGS_AGENT]),
+                 "missing or conflicting")
+    bad = deepcopy(cache)
+    job = bad["LaunchDaemons"]["/System/Library" + power]
+    job["KeepAlive"] = True
+    rejected(lambda: diag.verify_service_trials(flags, bad, bodies.__getitem__), "disagree")
+    rejected(lambda: diag.verify_service_trials(flags, bad, lambda _: plistlib.dumps(job)), "startup trigger")
+    del job["KeepAlive"]
+    del job["MachServices"][diag.POWER_ENDPOINTS[0]]
+    rejected(lambda: diag.verify_service_trials(flags, bad, lambda _: plistlib.dumps(job)), "missing or conflicting")
+    usb, ucache, ubodies = build("usb", {"USB_DEVICE_EVENTS": "1"})
+    assert {key for key, data in ubodies.items() if data != baseline[2][key]} == {
+        "/LaunchDaemons/" + label + ".plist" for label in (CONFIG, LOCAL)}
+    rejected(lambda: diag.verify_service_trials(usb, baseline[1], baseline[2].__getitem__), "rebuild userland")
+    rejected(lambda: diag.verify_service_trials(baseline[0], ucache, ubodies.__getitem__), "stale USB")
+    path = "/LaunchDaemons/" + LOCAL + ".plist"
+    local = ucache["LaunchDaemons"]["/System/Library" + path]
+    del local["Sockets"]["MyIPv6Socket"]["SockNodeName"]
+    ubodies[path] = plistlib.dumps(local)
+    rejected(lambda: diag.verify_service_trials(usb, ucache, ubodies.__getitem__), "loopback")
+    print("PASS: baseline, explicit off, isolated and combined PowerLog, Screen Time and USB trials, 18 negative controls")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ios-rootfs", type=Path, help="test with original 23G90 launchd plists")
+    with tempfile.TemporaryDirectory(prefix="package-services-") as temp:
+        exercise(Path(temp), parser.parse_args().ios_rootfs)

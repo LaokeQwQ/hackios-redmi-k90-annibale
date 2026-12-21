@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -51,19 +52,20 @@ def parse_xnup_entries(blob):
     return entries
 
 
-def prepare_fake_workspace(root):
+def prepare_fake_workspace(root, kernel_suffix=b''):
     """Create a minimal workspace tree with a dummy kernel, ramdisk, manifest, and flashboot."""
     kernel_repo = root / "hackios-xnu-kernel"
     (kernel_repo / "xnuloader").mkdir(parents=True)
     (kernel_repo / "out").mkdir(parents=True)
     (kernel_repo / "userland").mkdir(parents=True)
-    (kernel_repo / "xnuloader/mkpayload.py").symlink_to(MKPAYLOAD)
-    (kernel_repo / "xnuloader/wifi_mac.py").symlink_to(MKPAYLOAD.with_name("wifi_mac.py"))
+    # Windows hosts need not grant symlink privileges to run offline tests.
+    for source in (MKPAYLOAD, MKPAYLOAD.with_name("wifi_mac.py")):
+        shutil.copyfile(source, kernel_repo / "xnuloader" / source.name)
     (kernel_repo / "fw-wifi").mkdir()
     (kernel_repo / "fw-wifi/mac").write_text(FACTORY + "\n")
 
     kernel_path = kernel_repo / "out/xnu12377-test.bin"
-    kernel_bytes = make_min_macho64()
+    kernel_bytes = make_min_macho64() + kernel_suffix
     kernel_path.write_bytes(kernel_bytes)
     kernel_sha = hashlib.sha256(kernel_bytes).hexdigest()
 
@@ -98,7 +100,9 @@ def prepare_fake_workspace(root):
 
 class MakePayloadValidationTests(unittest.TestCase):
     def invoke(self, args, env_overrides=None, cwd=None):
-        env = {k: v for k, v in os.environ.items() if k not in ("MEMSIZE", "IDENTITY", "K90_WIFI_MAC_FILE")}
+        inputs = ("MEMSIZE", "IDENTITY", "K90_WIFI_MAC_FILE", "BOOT_IMAGE", "K90_EVIDENCE",
+                  "CPU_ARGS", "GPU_SPEED", "GPU_STAGE")
+        env = {k: v for k, v in os.environ.items() if k not in inputs}
         if env_overrides:
             env.update(env_overrides)
         return subprocess.run(
@@ -260,13 +264,7 @@ class MakePayloadValidationTests(unittest.TestCase):
         table = " ".join(f"{key}={value}" for key, value in kernel_defaults().items()).encode()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            evidence = prepare_fake_workspace(root)
-            kernel = root / "hackios-xnu-kernel/out/xnu12377-test.bin"
-            kernel.write_bytes(kernel.read_bytes() + table + b"\0")
-            record_path = evidence / "kernel-12377-test/kernel.json"
-            record = json.loads(record_path.read_text())
-            record["kernel"].update(bytes=kernel.stat().st_size, sha256=hashlib.sha256(kernel.read_bytes()).hexdigest())
-            record_path.write_text(json.dumps(record))
+            evidence = prepare_fake_workspace(root, table + b"\0")
             env = {"K90_EVIDENCE": str(evidence), "MEMSIZE": "340000000", "IDENTITY": "v57"}
 
             result = self.invoke(["12377-test", "short", "out/pack/root.apfs", "gpu_tl=1"], env, cwd=root)
@@ -284,6 +282,78 @@ class MakePayloadValidationTests(unittest.TestCase):
             args = json.loads((evidence / "kernel-12377-test-min/manifest.json").read_text())["cmdline"].split()
             self.assertIn("boot_defaults=0", args)
             self.assertNotIn("modem", [arg.split("=", 1)[0] for arg in args])
+
+    def test_bluetooth_rates_change_only_the_wire_rate(self):
+        sys.path.insert(0, str(WORKSPACE / "tools/k90auto"))
+        from boot_profile import effective_options, kernel_defaults
+
+        table = " ".join(f"{key}={value}" for key, value in kernel_defaults().items()).encode()
+        for embedded in (False, True):
+            with self.subTest(embedded=embedded), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                suffix = table + b"\0" if embedded else b""
+                evidence = prepare_fake_workspace(root, suffix)
+                env = {"K90_EVIDENCE": str(evidence), "MEMSIZE": "340000000", "IDENTITY": "v57"}
+
+                def pack(label, extra):
+                    result = self.invoke(["12377-test", label, "out/pack/root.apfs", extra], env, cwd=root)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    record = json.loads((evidence / f"kernel-12377-test-{label}/manifest.json").read_text())
+                    self.assertEqual(record["extra_boot_args"], extra)
+                    entries = parse_xnup_entries((root / record["payload"]["path"]).read_bytes())
+                    cmd = entries.pop("cmdline").rstrip(b"\0").decode()
+                    self.assertEqual(record["cmdline"], cmd.replace(FACTORY, "@factory"))
+                    self.assertEqual(record["boot_cmdline"], record["cmdline"])
+                    self.assertEqual(record["factory_wifi_cmdline_sha256"], hashlib.sha256(cmd.encode()).hexdigest())
+                    return entries, cmd.split(), record["resident_boot"]["sha256"]
+
+                daily, words, boot = pack("daily", "")
+                self.assertNotIn("bt_baud", [word.partition("=")[0] for word in words])
+                self.assertEqual(effective_options(dict(w.split("=", 1) for w in words))["bt"], "4")
+                comparison = []
+                for label, rate in (("slow", "115200"), ("high", "3000000")):
+                    extra = f"touch_lat=0 gpu_log=1 bt=4 bt_baud={rate}"
+                    entries, words, resident = pack(label, extra)
+                    self.assertEqual(entries, daily)
+                    self.assertEqual(resident, boot)
+                    self.assertEqual([w for w in words if w.startswith("bt=")], ["bt=4"])
+                    self.assertEqual([w for w in words if w.startswith("bt_baud=")], [f"bt_baud={rate}"])
+                    comparison.append([w for w in words if not w.startswith("bt_baud=")])
+                self.assertEqual(*comparison)
+
+    def test_bluetooth_conflicts_and_missing_firmware_stop_before_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = prepare_fake_workspace(root)
+            env = {"K90_EVIDENCE": str(evidence), "MEMSIZE": "340000000", "IDENTITY": "v57"}
+            extra = "bt=4 bt_baud=3000000"
+            cases = (
+                ([extra + " bt_baud=115200"], {}, "duplicate bt_baud"),
+                ([extra + " bt=0"], {}, "duplicate bt "),
+                ([extra], {"CPU_ARGS": "cpus=2 bt_baud=115200"}, "duplicate bt_baud"),
+                (["bt=4", "bt_baud=3000000"], {}, "quote EXTRA BOOT-ARGS"),
+                (["bt_baud"], {}, "invalid bt_baud"),
+                (["bt_baud="], {}, "invalid bt_baud"),
+                (["bt_baud=123456"], {}, "invalid bt_baud"),
+                (["bt_baud=3M"], {}, "invalid bt_baud"),
+                (["bt=4"], {"CPU_ARGS": "cpus=2 bt_baud=0"}, "invalid bt_baud"),
+                ([extra], {}, "Bluetooth firmware missing"),
+            )
+            for index, (args, params, reason) in enumerate(cases):
+                with self.subTest(reason=reason, args=args):
+                    if reason == "Bluetooth firmware missing":
+                        manifest = root / "hackios-xnu-kernel/out/pack/manifest.json"
+                        pack = json.loads(manifest.read_text())
+                        del pack["bt_fw"]["hmtbtfw20.tlv"]
+                        manifest.write_text(json.dumps(pack))
+                    tag = f"reject-{index}"
+                    result = self.invoke(["12377-test", tag, "out/pack/root.apfs", *args], env | params, cwd=root)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(reason, result.stderr)
+                    self.assertFalse((evidence / f"kernel-12377-test-{tag}").exists())
+                    binary = f"handoff-12377-test-{tag}.bin"
+                    self.assertFalse((evidence / ".device-payloads" / binary).exists())
+                    self.assertFalse((root / "hackios-xnu-kernel/out" / binary).exists())
 
     def test_missing_wifi_input_fails_before_payload_and_offline_is_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,6 +1,8 @@
 # REDMI K90 更新日志
 
-[下载最新版](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
+[上游安装包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
+
+**社区分支 · [v0.3.5-preview.1](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.1)（2026-12-21）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
 
 ## 1. 升级说明
 
@@ -16,6 +18,13 @@
 若升级期间更新过 Android，刷入前先按[槽位轮换说明](docs/plan/dual-boot-setup.md#6-android-系统内更新ota与槽位轮换)确认当前闲置槽位。
 
 ## 2. v0.3.x
+
+### [v0.3.5-preview.1](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.1)（2026-12-21，社区源码预览）
+
+- 电池与亮屏悬浮窗可显示电量计健康度、循环次数、累计放电量、能耗和请求亮屏时长。
+- 优化受限状态的 CPU 唤醒、显示重绘、蓝牙收发与重连。修正 Windows 文件传输中断后可能覆盖目标文件的问题。
+- 加入 USB 音频播放队列、采样率转换和三组可选的系统服务配置。修正分享服务分类和 APFS 文件复制路径。
+- [离线验证记录](docs/progress/2026-12-21-offline-host-fixes.md)列出 54 组检查的范围。真机续航、蓝牙播放、系统设置页面、文件分享、iTunes 和 CarPlay 仍需验证或继续实现。
 
 ### [v0.3.4](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/tag/v0.3.4)（2026-12-20）
 
