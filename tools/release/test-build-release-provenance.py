@@ -73,12 +73,12 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             annsh = fixture(packed / "root/bin/annsh", b"command mailbox")
             package = fixture(checkout / "tools/k90auto/package.py", b"package source")
             video = fixture(checkout / "tools/k90auto/package_video.py", b"video plugin build")
+            checks = fixture(checkout / "tools/k90auto/package_root.py", b"APFS checks")
             sources = {f"userland/src/inject/{name}": fixture(
                 checkout / "hackios-xnu-userland/userland/src/inject" / name, name.encode())
                 for name in ("inject_app.c", "inject_app_network.inc")}
-            for name in ("input26_service.c", "input26_service.entitlements"):
-                rel = f"userland/src/services/{name}"
-                sources[rel] = fixture(checkout / "hackios-xnu-userland" / rel, name.encode())
+            for rel in BR.package_root.INPUT_SOURCES:
+                sources[rel] = fixture(checkout / "hackios-xnu-userland" / rel, rel.encode())
             annsh_src = "userland/src/apps/annsh.c"
             sources[annsh_src] = fixture(checkout / "hackios-xnu-userland" / annsh_src, b"command mailbox source")
             builder = "userland/compile_targets.py"
@@ -94,6 +94,7 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
                     "inject_conf_sha256": BR.digest(config),
                     "package_script_sha256": BR.digest(package),
                     "package_video_sha256": BR.digest(video),
+                    "package_root_sha256": BR.digest(checks),
                     "sources": {name: BR.digest(path) for name, path in sources.items()},
                 }))
 
@@ -110,9 +111,7 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             image.write_bytes(b"current packed image fixture")
             record()
             BR.verify_app_pack(packed, checkout)
-            for path in (app, config, image, package, video, input26, annsh, sources[annsh_src],
-                         sources[builder], sources["userland/src/services/input26_service.c"],
-                         sources["userland/src/services/input26_service.entitlements"]):
+            for path in (app, config, image, package, video, checks, input26, annsh, *sources.values()):
                 with self.subTest(path=path.name):
                     original = path.read_bytes()
                     path.write_bytes(b"stale input")

@@ -40,6 +40,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 K = REPO / "hackios-xnu-kernel"
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "tools/k90auto"))
+sys.path.insert(0, str(REPO / "hackios-xnu-userland/tools/apfs"))
+import package_root  # noqa: E402
 import localfiles  # noqa: E402
 from localfiles import file_sha256 as digest  # noqa: E402
 
@@ -81,7 +84,9 @@ RELEASE_FIRMWARE = {"gen80000_aqe.fw", "gen80000_gmu.bin", "gen80000_sqe.fw", "L
                     "com.apple.InterfaceNamer.control.plist"}
 # the scripts assemble.py runs and the files they read, at their workspace paths; mkstandalone.py
 # reads the kernel's boot-args defaults to refuse a kernel built without them
-BUNDLED_TOOLS = ["tools/release/assemble.py", "tools/release/localfiles.py",
+BUNDLED_TOOLS = ["tools/release/assemble.py", "tools/release/localfiles.py", "tools/k90auto/package_root.py",
+                 "hackios-xnu-userland/tools/apfs/apfs.py", "hackios-xnu-userland/tools/apfs/apfs_super.py",
+                 "hackios-xnu-userland/tools/apfs/apfs_reader.py",
                  "tools/ipsw/fetch.py", "tools/ipsw/aea-key.py", "tools/ipsw/aea.py",
                  "hackios-xnu-kernel/xnuloader/mkstandalone.py", "hackios-xnu-kernel/xnuloader/mkpayload.py",
                  "hackios-xnu-kernel/xnu/files/pexpert/gen/annibale_boot_defaults.h",
@@ -290,8 +295,10 @@ def loader_version(loader_efi):
     return match.group(1).decode() if match else None
 
 
-def verify_release_root(root):
+def verify_release_root(root, *, complete=False):
     """Refuse test-only libannibale-ax.dylib or an oversized etc/inject.conf in a release root."""
+    if complete:  # The redistributable tree omits all locally reconstructed files.
+        package_root.check_tree(root)
     if (root / "lib/libannibale-ax.dylib").exists():
         raise SystemExit(f"{root / 'lib/libannibale-ax.dylib'}: test-only ax library must be stripped "
                          "(run tools/k90auto/package.py with AX='')")
@@ -330,13 +337,13 @@ def verify_app_pack(packed, source_root):
     require(packed / "root/etc/inject.conf", record, "inject_conf_sha256")
     require(source_root / "tools/k90auto/package.py", record, "package_script_sha256")
     require(source_root / "tools/k90auto/package_video.py", record, "package_video_sha256")
+    require(source_root / "tools/k90auto/package_root.py", record, "package_root_sha256")
     for name in ("inject_app.c", "inject_app_network.inc"):
         rel = f"userland/src/inject/{name}"
         require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
     require(packed / "root/bin/input26-service", record, "input26_sha256")
     require(packed / "root/bin/annsh", record, "annsh_sha256")
-    for rel in ("userland/compile_targets.py", "userland/src/apps/annsh.c", "userland/src/services/input26_service.c",
-                "userland/src/services/input26_service.entitlements"):
+    for rel in ("userland/compile_targets.py", "userland/src/apps/annsh.c", *package_root.INPUT_SOURCES):
         require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
 
 
@@ -389,7 +396,7 @@ def main():
         raise SystemExit(f"{loader_efi} shows loader version {shown}, not {args.version}: build it with "
                          f"RELEASE_VERSION={args.version} tools/release/build-all.sh loader")
     volume = volume_name()
-    verify_release_root(root)
+    verify_release_root(root, complete=True)
     verify_app_pack(PACKED, REPO)
     system = plistlib.loads((IOS_VOLUMES["os"] / "System/Library/CoreServices/SystemVersion.plist").read_bytes())
 
@@ -399,6 +406,7 @@ def main():
                         capture_output=True, text=True).stdout
     fill_edits(root, recipes, skeleton_text)
     entries = localfiles.tree(root)
+    package_root.verify_image(root_image, volume, root, entries)
 
     bundle = args.output / f"hackios-k90-{args.version}"
     if bundle.exists():
@@ -474,8 +482,8 @@ def main():
                 "dmg_bytes": {n: (IPSW / f"{n}.dmg").stat().st_size for n in ("os", "systemos", "appos")}},
         "volume": volume,
         "requires_factory_wifi_mac": True,
-        "root": {"entries": [list(e) for e in entries]},
-        "expected": {"tree_sha256": localfiles.tree_digest(root), "root_sha256": digest(root_image),
+        "root": {"mode": package_root.ROOT_MODE, "entries": [list(e) for e in entries]},
+        "expected": {"tree_sha256": localfiles.tree_digest(root, include_root=True), "root_sha256": digest(root_image),
                      "boot_sha256": boot_sha, "zlib": zlib.ZLIB_RUNTIME_VERSION,
                      "firmware_sha256": {r["name"]: r["sha256"] for r in recipes.values() if r["kind"] == "firmware"}},
         "files": {},

@@ -41,6 +41,9 @@ from localfiles import file_sha256 as digest  # noqa: E402
 K = RELEASE / "hackios-xnu-kernel"
 sys.path.insert(0, str(K / "xnuloader"))
 U = RELEASE / "hackios-xnu-userland"
+sys.path.insert(0, str(U / "tools/apfs"))
+sys.path.insert(0, str(RELEASE / "tools/k90auto"))
+import package_root  # noqa: E402
 DMGS = ("os", "systemos", "appos")
 # the firmware files each partition image gives (mk-fw-wifi.py / mk-fw-bt.py extract)
 FIRMWARE_TOOLS = {"modem": "mk-fw-wifi.py", "bluetooth": "mk-fw-bt.py"}
@@ -266,6 +269,10 @@ def build(args):
         say("making the root image")
         staging = work / "root"
         staging.mkdir()
+        package_root.stage_root(staging)
+        legacy = "mode" not in manifest["root"]
+        if not legacy and manifest["root"]["mode"] != package_root.ROOT_MODE:
+            raise SystemExit("manifest requests an invalid boot volume root mode")
         by_path = {r["path"]: r for r in recipes}
         entries = manifest["root"]["entries"]
         for rel, kind, mode, target in entries:
@@ -287,11 +294,13 @@ def build(args):
         for rel, kind, mode, _ in reversed(entries):
             if kind != "link":
                 os.chmod(staging / rel, mode)
-        tree_sha = localfiles.tree_digest(staging)
-        root_image = args.output / "root.apfs"
+        package_root.check_tree(staging, legacy=legacy)
+        tree_sha = localfiles.tree_digest(staging, include_root=not legacy)
+        root_image = work / "root.apfs"
         run([sys.executable, U / "tools/apfs/mkapfs.py", "-z", "--plain", "fw", "-o", root_image,
              f"{manifest['volume']}={staging}"], stdout=subprocess.DEVNULL)
 
+        package_root.verify_image(root_image, manifest["volume"], staging, entries, legacy=legacy)
         expected = manifest["expected"]
         same_fw = all(localfiles.sha256(fw[n]) == h for n, h in expected["firmware_sha256"].items())
         if same_fw and tree_sha != expected["tree_sha256"]:
@@ -299,7 +308,7 @@ def build(args):
         root_sha = digest(root_image)
         say("sealing the boot image")
         payload = work / "payload.bin"
-        boot = args.output / "boot-ios.img"
+        boot = work / "boot-ios.img"
         if root_sha == expected["root_sha256"]:
             reference = work / "reference.img"
             seal_boot(root_image, payload, reference)
@@ -311,6 +320,17 @@ def build(args):
                 seal_boot(root_image, payload, boot, args.wifi_mac_file)
         else:
             seal_boot(root_image, payload, boot, args.wifi_mac_file)
+
+        # Do not replace previously working outputs with a rejected APFS tree or reference.
+        with tempfile.TemporaryDirectory(dir=args.output) as fresh:
+            pending = Path(fresh)
+            for artifact in (root_image, boot):
+                shutil.copy2(artifact, pending / artifact.name)
+                if digest(pending / artifact.name) != digest(artifact):
+                    raise SystemExit(f"staging copy of {artifact.name} differs")
+            for artifact in (root_image, boot):
+                os.replace(pending / artifact.name, args.output / artifact.name)
+        root_image, boot = args.output / root_image.name, args.output / boot.name
 
     say(f"{root_image}: {root_image.stat().st_size} bytes, SHA-256 {root_sha}")
     say(f"{boot}: {boot.stat().st_size} bytes, SHA-256 {digest(boot)}")

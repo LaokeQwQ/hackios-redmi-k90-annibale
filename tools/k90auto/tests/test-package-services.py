@@ -66,7 +66,7 @@ def rejected(f, reason):
 def exercise(root, source):
     src = root / "tools/k90auto"
     src.mkdir(parents=True)
-    for name in ("package.py", "package_video.py", "package_diagnostics.py"):
+    for name in ("package.py", "package_root.py", "package_video.py", "package_diagnostics.py"):
         shutil.copyfile(SRC / name, src / name)
     kernel = root / "hackios-xnu-kernel"
     for name in ("userland", "ios26", "tools/apfs", "tools/mesa"):

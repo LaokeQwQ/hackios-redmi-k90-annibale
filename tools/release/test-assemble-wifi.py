@@ -115,6 +115,7 @@ class AssembleWifiTest(unittest.TestCase):
         with (patch.object(assemble, "load_release", return_value=(manifest, [])),
               patch.object(assemble, "seven_zip", return_value="7zz"), patch.object(assemble, "extract_ios"),
               patch.object(assemble, "var_skeleton"), patch.object(assemble, "firmware", return_value={}),
+              patch.object(assemble.package_root, "check_tree"), patch.object(assemble.package_root, "verify_image"),
               patch.object(assemble, "run", side_effect=make_root), patch.object(assemble, "seal_boot", side_effect=seal) as sealer,
               contextlib.redirect_stdout(io.StringIO())):
             assemble.build(args)

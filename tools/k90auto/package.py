@@ -36,6 +36,7 @@ import sys
 import zlib
 
 import package_video
+import package_root
 import package_diagnostics as diagnostics
 
 HERE = Path(__file__).resolve().parent        # tools/k90auto/
@@ -430,7 +431,7 @@ missing_drop = JOBS_DROP - set(EXTRA_JOBS)
 assert not missing_drop, f"JOBS_DROP names jobs that are not in EXTRA_JOBS: {sorted(missing_drop)}"
 
 sys.path.insert(0, str(TOOLS))
-from apfs import Container, pick_volume, walk, ROOT_DIR_INO_NUM   # noqa: E402
+from package_root import records  # noqa: E402
 
 
 def dirty_sources():
@@ -483,25 +484,6 @@ def cpusubtype(path):
     magic, _cputype, cpusubtype = struct.unpack("<Iii", header)
     assert magic in (0xFEEDFACF, 0xFEEDFACE), f"{path} is not a thin Mach-O (magic {magic:#x})"
     return cpusubtype & 0xFFFFFFFF
-
-
-def records(path):
-    """Every path in a root image, with the metadata mkapfs.py would have to reproduce."""
-    container = Container(str(path))
-    volume = pick_volume(container, None)
-    meta, bodies = {}, {}
-    for name, _, fid, kind in [("/", "", ROOT_DIR_INO_NUM, 4), *walk(volume, ROOT_DIR_INO_NUM)]:
-        inode = volume.inode(fid)
-        data = inode.contents() if kind == 8 else inode.symlink_target_bytes() if kind == 10 else b""
-        bodies[name] = data
-        meta[name] = {"kind": kind, "sha256": hashlib.sha256(data).hexdigest(),
-                      **{k: getattr(inode, k) for k in
-                         ["mode", "owner", "group", "create_time", "mod_time", "change_time",
-                          "access_time", "protection_class", "bsd_flags", "internal_flags", "nlink"]},
-                      "xattrs": {n: hashlib.sha256(volume.xattr_bytes(fid, n, inode.xattrs)).hexdigest()
-                                 for n in inode.xattrs}}
-    container.close()
-    return meta, bodies
 
 
 def build(sources, install_name, flags, out, dynamic=True):
@@ -822,8 +804,7 @@ def main():
                             "userland/src/services/camera_device_stream.inc", "userland/src/services/camera_pdaf.inc",
                             "userland/src/services/camera_isp.c",
                             "userland/compile_targets.py", "userland/src/apps/annsh.c", "userland/src/apps/orientd.c", "userland/com.annibale.orientd.plist", "userland/src/tests/video_encode_test.m",
-                            "userland/src/services/input26_service.c",
-                            "userland/src/services/input26_service.entitlements",
+                            *package_root.INPUT_SOURCES,
                             "userland/src/inject/inject_app.c",
                             "userland/src/inject/inject_app_network.inc",
                             "userland/src/tests/torch_test.c",
@@ -855,6 +836,7 @@ def main():
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(BASE, dest, symlinks=True)
+    package_root.stage_root(dest)
     # The base root is a build product, and a line added to userland/build.sh does not reach a pack
     # until build.sh is run again: on 2026-10-28 the two directories added to the data volume template
     # were still missing from the packed etc/var.skel, and the round that was meant to test them ran
@@ -902,7 +884,11 @@ def main():
     # 9d66dd36… in the root while the staging copy was d296b5a4…, and nothing noticed.
     assert sha(dest / "lib/libannibalemetal.dylib") == sha(driver), \
         "the driver in the image is not the one this pack built"
-    shutil.copy2(air, dest / "lib/libannibaleair.dylib")
+    installed_air = dest / package_root.AIR.lstrip("/")
+    if installed_air.is_symlink():
+        raise ValueError("AIR staging target must not be a symlink")
+    shutil.copy2(air, installed_air)
+    installed_air.chmod(0o755)
     shutil.copy2(sb26, dest / "lib/libannibale-sb26.dylib")
     for probe_config in LOG_PROBES:
         shutil.copy2(OUT / probe_config.filename, dest / "lib" / probe_config.filename)
@@ -1020,8 +1006,8 @@ def main():
                        stdout=log, stderr=log, check=True, cwd=WORKSPACE)
 
     after, bodies = records(OUT / "root.apfs")
-    # The staged root and the finished image are two different things: the check above reads the
-    # directory this script filled, and only this one answers what the device will load.
+    # Check the finished image, which is what the device will load.
+    package_root.check_access({name: item["mode"] for name, item in after.items()})
     for name, product in (("/lib/libannibale.dylib", userland), ("/lib/libannibale-vt.dylib", vt),
                           ("/bin/video_encode_test", encode_test),
                           ("/lib/libannibalemetal.dylib", driver),
@@ -1089,9 +1075,7 @@ def main():
                 *(["/etc/var.skel"] if appended else [])}
     # A file this pack installs can equal the base's copy (build.sh builds the shim and sb26 with the
     # same command), so the set is an upper bound; the checks below read back what has to be there.
-    assert set(changes) <= expected, f"unexpected changes: {sorted(set(changes) - expected)}"
-    for name, diff in changes.items():
-        assert set(diff) <= {"sha256", "xattrs", "internal_flags", "nlink"}, (name, sorted(diff))
+    package_root.check_changes(changes, expected)
 
     assert bodies["/etc/inject.conf"].decode() == INJECT
     assert bodies["/etc/rc.jobs"] == jobs
@@ -1139,6 +1123,7 @@ def main():
         "sources": sources,
         "openh264_archive_sha256": package_video.ARCHIVE_SHA256 if package_video.ARCHIVE else None,
         "package_video_sha256": sha(package_video.__file__),
+        "package_root_sha256": sha(package_root.__file__),
         "package_diagnostics_sha256": sha(diagnostics.__file__),
         "service_trials": SERVICE_TRIALS,
         "jobs_source": {"path": str(JOBS_SOURCE.relative_to(WORKSPACE))

@@ -177,13 +177,16 @@ def tree(root):
     return entries
 
 
-def tree_digest(root):
+def tree_digest(root, *, include_root=False):
     """SHA-256 of what mkapfs.py packs from root: names, kinds, permission bits, links and contents.
 
     The root image itself is compared only where the same zlib made it: mkapfs.py -z compresses
     with Python's zlib, and another zlib version stores the same files in other bytes.
     """
     h = hashlib.sha256()
+    if include_root:  # Legacy release manifests covered children only.
+        mode = stat.S_IMODE(Path(root).lstat().st_mode)
+        h.update(f"/\0dir\0{mode:o}\0\0".encode())
     for rel, kind, mode, target in tree(root):
         h.update(f"{rel}\0{kind}\0{mode:o}\0{target}\0".encode())
         if kind == "file":
