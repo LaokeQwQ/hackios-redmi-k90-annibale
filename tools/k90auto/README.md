@@ -250,6 +250,16 @@ python3 tools/k90auto/ui-health.py docs/progress/evidence/k90auto/RUN/device-*.l
 
 `EXT_ENV="进程名:变量=值 ..."` 给没有 launchd 任务的进程加环境变量，目前只对 MercuryPosterExtension 生效：变量写进根盘的 `/annibale/etc/env/进程名`，插入的库设置后让进程重新执行一次（`OS_ACTIVITY_DT_MODE` 在 libSystem 初始化时就已读取）。该进程的 stdout／stderr 是 `/dev/null`，输出经 `kern.annibale.say` 进内核日志（`say PID MercuryPosterExtension: ...`）。
 
+### 天气离线夹具
+
+`python3 tools/k90auto/weather-fixture.py --output /tmp/weather-fixture.json --city Bern --now 2026-12-22T11:45:00Z` 生成 24 小时、10 天和当前天气的确定性 JSON，用于主机侧缓存完整性和小组件渲染测试。
+
+夹具会为 `airQuality`、`weatherAlerts`、`weatherChange` 和 `dataNotice` 写入显式 `unavailable` 状态。这个状态覆盖了历史日志中导致 WeatherWidget 判定缓存不完整的四个产品缺口。
+
+输出中的 `provenance.source=offline-fixture`、`network=false` 和 `fairplay=not-used` 是硬约束。工具不生成 FairPlay token、Mescal 签名、entitlement 或网络凭证，也不修改设备上的 Weather 共享容器。
+
+该工具用于验证“已有天气数据 + 缺失产品有明确不可用状态”时的 UI 行为。它不能让原厂 WeatherWidget 在真机上绕过 WeatherKit 授权，也不能替代真实的网络、定位和 CloudKit 验收。
+
 ### 配件与视频编码检查
 
 默认配置保留无线 CarPlay 配件任务和原有 HEVC 编码器。H.264 使用 [Iris 硬件编码](../../docs/analysis/2026-12-01-rca-m10-video-encode.md#12-iris-硬件编码2026-12-14)。内核与视频插件需配套构建，检查 `video_encode_test` 返回 `encoder=org.hackios.avc.iris` 和 `hardware=yes`。
