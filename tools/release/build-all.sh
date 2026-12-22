@@ -50,8 +50,12 @@ kernel() (
 
 userland() (
 	cd "$U/userland"
-	IOS=../ios26 COMPILE_ONLY=1 SHARE=1 bash build.sh
-	FLASHBOOT=1 FLASHBOOT_ONLY=1 CRYPTEXES=flash bash build.sh
+	# Keep the USBHost match in the staged lockdown job in sync with package()'s release profile.
+	# Screen Time is added by package.py's REST pass; these flags are inherited by mkjobs.py.
+	SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" \
+		IOS=../ios26 COMPILE_ONLY=1 SHARE=1 bash build.sh
+	SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" \
+		FLASHBOOT=1 FLASHBOOT_ONLY=1 CRYPTEXES=flash bash build.sh
 )
 
 mesa() {
@@ -61,7 +65,11 @@ mesa() {
 	python3 tools/k90auto/build-air.py
 }
 
-package() { AX="" SHARE=1 python3 tools/k90auto/package.py; }
+package() {
+	# Release images carry the usage services so Settings can populate Screen Time and battery history.
+	# Keep overrides for comparison builds; the package diagnostics still reject stale/mismatched caches.
+	AX="" SHARE=1 REST=1 POWERLOG_TRIAL="${POWERLOG_TRIAL:-1}" SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" python3 tools/k90auto/package.py
+}
 
 loader() {
 	# without RELEASE_VERSION, build.sh names the commit (and "-dirty") as the loader's version

@@ -14,6 +14,8 @@
 
 本次提供源码补丁、校验文件和离线回归结果。上游 SPU、GNSS、天气、蓝牙传输和 GLD yInvert 更新已合入，WSL 定向检查通过。黑屏根因对应的 B 槽 M3E 候选已在本地完成 APFS 回读验证，未上传设备镜像，也未在 K90 上验证这批改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md)。
 
+当前开发分支还包含基带 PAS_AUTH_WAITQ 重试、蓝牙 H4 会话清理与下载停滞超时，以及从 loader 切回 Android 时的短暂 HyperOS 过渡画面。`tools/release/build-all.sh` 的正式构建默认启用 Screen Time、PowerLog 和 USBHost 事件；直接运行 `package.py` 仍可用环境变量关闭这些试验项。以上改动已通过离线主机测试，尚未刷入设备。
+
 > [!WARNING]
 >
 > **仍在实验阶段。** 首次安装需要调整分区，存在数据丢失和无法启动的风险。请先做[分区备份](docs/backup/README.md)并另存个人数据，确认能恢复后再继续。本分支尚未发布独立刷机包。
