@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a deterministic WeatherKit-shaped fixture for offline UI testing.
+"""Create a deterministic WeatherKit-shaped fixture for offline UI testing when inputs are fixed.
 
 This file deliberately contains no FairPlay token, signature, entitlement, or
 network credential.  It is a host-side fixture for checking cache completeness

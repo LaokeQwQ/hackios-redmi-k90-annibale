@@ -252,7 +252,7 @@ python3 tools/k90auto/ui-health.py docs/progress/evidence/k90auto/RUN/device-*.l
 
 ### 天气离线夹具
 
-`python3 tools/k90auto/weather-fixture.py --output /tmp/weather-fixture.json --city Bern --now 2026-12-22T11:45:00Z` 生成 24 小时、10 天和当前天气的确定性 JSON，用于主机侧缓存完整性和小组件渲染测试。
+`python3 tools/k90auto/weather-fixture.py --output /tmp/weather-fixture.json --city Bern --now 2026-12-22T11:45:00Z` 在输入固定时生成可复现的 JSON，包含 24 小时、10 天和当前天气，用于主机侧缓存完整性和小组件渲染测试。
 
 夹具会为 `airQuality`、`weatherAlerts`、`weatherChange` 和 `dataNotice` 写入显式 `unavailable` 状态。这个状态覆盖了历史日志中导致 WeatherWidget 判定缓存不完整的四个产品缺口。
 

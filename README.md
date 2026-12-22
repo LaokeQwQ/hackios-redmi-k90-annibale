@@ -10,9 +10,9 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[v0.3.5-preview.2 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.2)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
+**[v0.3.5-preview.4 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.4)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
 
-本次提供源码补丁、校验文件和离线回归结果。上游 SPU、GNSS、天气、蓝牙传输和 GLD yInvert 更新已合入，WSL 定向检查通过。黑屏根因对应的 B 槽 M3E 候选已在本地完成 APFS 回读验证，未上传设备镜像，也未在 K90 上验证这批改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md)。
+本次提供源码补丁、校验文件和离线回归结果。上游 SPU、GNSS、天气、蓝牙传输和 GLD yInvert 更新已合入，电池适配器读数现在只报告实测 VBUS/IBUS，AirDrop 在缺少 AWDL 时不再误报可用。B 槽 M3E 候选已在本地完成 APFS 回读验证，未上传设备镜像，也未在 K90 上验证本轮改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md)。
 
 当前开发分支还包含基带 PAS_AUTH_WAITQ 重试、蓝牙 H4 会话清理与下载停滞超时，以及从 loader 切回 Android 时的短暂 HyperOS 过渡画面。`tools/release/build-all.sh` 的正式构建默认启用 Screen Time、PowerLog 和 USBHost 事件；直接运行 `package.py` 仍可用环境变量关闭这些试验项。以上改动已通过离线主机测试，尚未刷入设备。
 
@@ -27,12 +27,12 @@
 | 模块 | 已在开发机验证 | 仍需验证或实现 |
 | --- | --- | --- |
 | 性能与温控 | 调频受限时减少无效唤醒，缩小双线性缩放的重绘范围 | 同亮度、同网络下的帧率、耗电与温升 |
-| 电池与亮屏 | 新增电量计健康度、循环次数、累计放电和亮屏请求时长，支持悬浮窗查看 | 原生电池健康页面、按应用耗电和屏幕使用时间入口 |
-| 蓝牙音频 | 修复唤醒失败后继续发送、队列空转及重连时旧数据混入的问题 | 真耳机连续播放、暂停恢复、通话和 Wi-Fi 共存 |
+| 电池与亮屏 | 电量计健康度、循环次数、累计放电和亮屏请求时长可在悬浮窗查看；适配器功率只使用 PMIC 实测 VBUS/IBUS | 原生电池健康页面、按应用耗电和屏幕使用时间入口；PD/MI-PPS 协商 |
+| 蓝牙音频 | H4 会话清理、下载停滞超时和波特率切换日志通过主机检查 | HCI 固件交接、耳机类型、左右耳与充电盒电量、A2DP/LE Audio/LDAC、真耳机播放与通话 |
 | Windows 传输 | 改进开发工具的中文路径、分块读写和失败保护 | 资源管理器及 iTunes 原生识别仍缺 USB 设备栈 |
-| USB 音频与 CarPlay | UAC1 双声道播放队列、48 kHz 直通和 44.1 kHz 重采样已通过模拟测试。恢复车载能力变化通知 | USB 主机控制器、DMA、系统音频路由、数字耳机和车机联调 |
+| USB 音频与 CarPlay | UAC1 播放队列、采样率转换和部分离线契约测试 | 实际 USB 主机控制器/DMA、iTunes、CarPlay、系统音频路由、Type-C 耳机和小尾巴 |
 | 文件分享 | 修复分享服务缓存分类，优化 APFS 大文件克隆 | 从「文件」分享 IPA 给 TrollStore 后无响应仍待原场景复测 |
-| 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态；启动卷根目录权限校验已加入打包流程 | B 槽 M3E 候选已完成离线回读；仍需真机验证实际开机动画、相机和首次加入重连 |
+| 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态；启动卷根目录权限校验已加入打包流程 | B 槽 M3E 候选仍需真机验证；相机、视频模式及 Wi-Fi 首次加入重连 |
 
 ### 电池与亮屏面板
 
@@ -58,7 +58,7 @@
 本仓固定引用本分支的[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel/tree/main)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland/tree/main)。TrollStore 子模块沿用原版本。使用 Git 获取这三个子模块，GitHub 自动生成的源码压缩包不含子模块内容。
 
 ```sh
-git clone --branch v0.3.5-preview.2 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
+git clone --branch v0.3.5-preview.4 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
 cd hackios-redmi-k90-annibale
 git submodule status
 ```

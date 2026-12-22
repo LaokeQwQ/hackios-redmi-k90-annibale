@@ -2,9 +2,16 @@
 
 [上游安装包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
 
-**社区分支 · [v0.3.5-preview.2](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.2)（2026-12-22）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
+**社区分支 · [v0.3.5-preview.4](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.4)（2026-12-22）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
 
 ## 1. 升级说明
+
+### [v0.3.5-preview.4](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.4)（2026-12-22，社区源码预览）
+
+- 内核常态采样请求 MCA_IBUS，仅在 PMIC 返回实测 VBUS 和 IBUS 后发布适配器电压、电流和瓦数。新增回归覆盖无 IBUS 和实测 1.2 A 输入；PD/MI-PPS 协商仍未实现。
+- AirDrop 在没有 `awdl0` 时不再误报可用，新增离线契约测试。
+- 蓝牙耳机类型、左右耳/充电盒电量、A2DP/LE Audio/LDAC 以及真实 HCI 固件交接仍未闭环，本版不宣称真耳机音频。
+- B 槽 M3E 候选和天气夹具仍是本地离线工件，不包含设备镜像，也没有执行刷写。
 
 升级到 `v0.3.x` 前，先备份个人数据。按手机上已安装的版本选择步骤：
 

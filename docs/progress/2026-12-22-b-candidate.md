@@ -16,7 +16,7 @@ loader 文件为 `loader-phone.efi`，SHA256 为 `57ad771df05460f0bb2205a016f2e5
 
 loader 的版本字符串为 `M3E-v3-AITO-dev-20261222`，二进制中包含 `ANDROID` 和 `HYPEROS` 桥接画面文本。
 
-`oem android` 成功更新 Android 槽和 Boot LUN 后，loader 显示四帧短过渡画面，再执行重启。
+loader 的 `oem android` 分支在离线构建检查中包含“更新 Android 槽和 Boot LUN、显示四帧短过渡画面、再重启”的顺序；本轮没有在手机上执行该分支。
 
 过渡画面只填补 loader 到 HyperOS 接管之间的空档，HyperOS 原生动画仍由 Android 自己绘制。
 
