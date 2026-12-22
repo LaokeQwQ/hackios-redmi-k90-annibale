@@ -10,9 +10,9 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[v0.3.5-preview.4 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.4)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
+**[v0.3.5-preview.5 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.5)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
 
-本次提供源码补丁、校验文件和离线回归结果。上游 SPU、GNSS、天气、蓝牙传输和 GLD yInvert 更新已合入，电池适配器读数现在只报告实测 VBUS/IBUS，AirDrop 在缺少 AWDL 时不再误报可用。B 槽 M3E 候选已在本地完成 APFS 回读验证，未上传设备镜像，也未在 K90 上验证本轮改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md)。
+本次提供源码补丁、校验文件和离线回归结果。电池适配器读数只报告本轮实测 VBUS/IBUS，蓝牙启动时序和 UART FIFO 回归已在 Windows 与 WSL ASan/UBSan 通过，AirDrop 在缺少 AWDL 时不再误报可用。B 槽 M3E 候选已完成 753 项 APFS 回读和 AVB 验证，仍保留 v0.3.4 内核二进制，未上传设备镜像，也未在 K90 上验证本轮改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md) 和 [B 槽候选记录](docs/progress/2026-12-22-b-candidate.md)。
 
 当前开发分支还包含基带 PAS_AUTH_WAITQ 重试、蓝牙 H4 会话清理与下载停滞超时，以及从 loader 切回 Android 时的短暂 HyperOS 过渡画面。`tools/release/build-all.sh` 的正式构建默认启用 Screen Time、PowerLog 和 USBHost 事件；直接运行 `package.py` 仍可用环境变量关闭这些试验项。以上改动已通过离线主机测试，尚未刷入设备。
 
@@ -33,6 +33,12 @@
 | USB 音频与 CarPlay | UAC1 播放队列、采样率转换和部分离线契约测试 | 实际 USB 主机控制器/DMA、iTunes、CarPlay、系统音频路由、Type-C 耳机和小尾巴 |
 | 文件分享 | 修复分享服务缓存分类，优化 APFS 大文件克隆 | 从「文件」分享 IPA 给 TrollStore 后无响应仍待原场景复测 |
 | 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态；启动卷根目录权限校验已加入打包流程 | B 槽 M3E 候选仍需真机验证；相机、视频模式及 Wi-Fi 首次加入重连 |
+| 蜂窝网络与热点 | 基带 PAS_AUTH_WAITQ 重试和 GNSS 上游更新已合入，离线契约测试通过 | SIM 连续驻网、无限搜索、移动数据和热点均待真机复测 |
+| 天气与系统统计 | 确定性天气 fixture 可验证主机缓存和 UI 渲染；电量计与亮屏统计有宿主测试 | 真实 WeatherKit 授权、桌面天气、屏幕时间入口、原生电池健康与按应用耗电 |
+| 系统功能与音频输入 | 音频插件保留系统播放和麦克风接口 | 截图、Apple 登录、Siri、麦克风、StandBy、视频模式和地图授权弹窗仍待真机复测 |
+| 耳机与生物识别 | 暂无可宣称的 K90 原生适配 | 小米/Redmi 耳机弹窗与盒/左右耳电量、LDAC/LE Audio、Touch ID；2D 相机识别不等同 Face ID，均未实现 |
+
+当前主机验证只覆盖源码契约和状态机，不代表这些系统功能已在手机上工作。USB xHCI/UAC1 路由代码已有离线测试，但板级 DWC3 角色切换与控制器 lease 尚未接通；PD/MI-PPS 协商也没有 charger trace 支持。
 
 ### 电池与亮屏面板
 

@@ -5,6 +5,8 @@
 ## 1. 当前进展、任务与决策
 
 - [更新日志与升级说明](../CHANGELOG.md)：按版本查看改动、下载发布包，按已安装的版本选择升级步骤。
+- [2026-12-22 B 槽候选与天气夹具](progress/2026-12-22-b-candidate.md)：本地 M3E 候选的容器、APFS/AVB 回读和天气夹具边界；设备镜像不上传。
+- [M3E 黑屏修复与 B 槽候选](progress/2026-12-22-m3e-black-screen-permissions.md)：启动卷权限根因、loader 复建和当前内核载荷边界。
 - [接近传感器近态掩码与模式处理（2026-12-21）](progress/2026-12-21-sensors-proximity-mask.md)：`0x440` 在 passive HID 路径的 near/far 真机结果，模式变化与剩余验收。
 - [v0.3.4 发布记录（2026-12-20）](progress/2026-12-20-release-v0.3.4.md)：锁屏密码、蓝牙、基带、录屏与游戏渲染的验证范围，发布包构建和合成校验。
 - [K90 离线宿主修复与回归（2026-12-21）](progress/2026-12-21-offline-host-fixes.md)：性能唤醒、电池与亮屏统计、Windows 文件传输、TrollStore 分享前置链路、USB 音频和原生服务配置的宿主验证边界。

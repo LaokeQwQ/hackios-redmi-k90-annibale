@@ -2,16 +2,18 @@
 
 [上游安装包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
 
-**社区分支 · [v0.3.5-preview.4](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.4)（2026-12-22）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
+**社区分支 · [v0.3.5-preview.5](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.5)（2026-12-22）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
 
 ## 1. 升级说明
 
-### [v0.3.5-preview.4](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.4)（2026-12-22，社区源码预览）
+### [v0.3.5-preview.5](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.5)（2026-12-22，社区源码预览）
 
-- 内核常态采样请求 MCA_IBUS，仅在 PMIC 返回实测 VBUS 和 IBUS 后发布适配器电压、电流和瓦数。新增回归覆盖无 IBUS 和实测 1.2 A 输入；PD/MI-PPS 协商仍未实现。
+- 内核常态采样请求 MCA_IBUS，仅在 PMIC 返回本轮实测 VBUS 和 IBUS 后发布适配器电压、电流和瓦数。新增回归覆盖无 IBUS 和实测 1.2 A 输入；PD/MI-PPS 协商仍未实现。
+- 蓝牙服务在创建 pump、完成 IRQ 配置后才发布就绪；UART FIFO、波特率切换和启动失败回归已在 Windows 与 WSL ASan/UBSan 通过。
 - AirDrop 在没有 `awdl0` 时不再误报可用，新增离线契约测试。
-- 蓝牙耳机类型、左右耳/充电盒电量、A2DP/LE Audio/LDAC 以及真实 HCI 固件交接仍未闭环，本版不宣称真耳机音频。
-- B 槽 M3E 候选和天气夹具仍是本地离线工件，不包含设备镜像，也没有执行刷写。
+- B 槽 M3E 候选 `d6637d4d…` 已本地完成 96 MiB 容器、753 项 APFS 和 AVB 回读；候选仍保留 v0.3.4 内核二进制，未上传或刷写。
+- Windows 和 WSL 各有 15 项电池、蓝牙、USB 音频/xHCI、loader 与用户态宿主测试通过；CoreMotion 测试因需要 Darwin IOKit 在这两种环境跳过。
+- 蓝牙耳机类型、左右耳/充电盒电量、A2DP/LE Audio/LDAC、真实 USB 主机控制器、iTunes、CarPlay、原生电池页面、屏幕时间和 TrollStore 分享入口仍需硬件联调。
 
 升级到 `v0.3.x` 前，先备份个人数据。按手机上已安装的版本选择步骤：
 
