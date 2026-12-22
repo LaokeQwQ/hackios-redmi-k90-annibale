@@ -125,6 +125,17 @@ python3 -B tools/k90auto/tests/test-fetch-health.py
 python3 -B tools/k90auto/tests/test-rsh-temp.py
 ```
 
+### 3.3 启动命令行容量
+
+长度按实际写入的字节计算，包含展开后的 Wi-Fi 地址和运行时加入的 `boot_epoch`。两种格式均预留 174 字节给 loader，末尾再留一个空字符。
+
+| 载荷参数长度 | XNUP 内核条目 | 使用条件 |
+|---|---|---|
+| 0 至 849 字节 | `kernel` | 沿用第 2 版启动参数布局，可用原驻留 loader |
+| 850 至 3921 字节 | `kernel4k` | 新内核和支持 4096 字节参数区的 loader，用户态也需更新以读取完整的 `kern.bootargs` |
+
+`mkpayload.py` 按内核能力和命令行长度选择格式。旧 loader 会跳过 `kernel4k` 条目，无法启动长命令行载荷。`run-auto.py` 上传前检查 `getvar boot-line-length`，能力不足时停止。
+
 ## 4. 判读
 
 - `summary.py` 每轮一行：内核提交、关键启动参数、运行秒数、panic 次数、动画窗口帧率、显示驱动每帧耗时、GL 帧耗时 p50／p90、帧间隔分布（低于 18 ms、18～35 ms、更长）、大核最高温度、最低档时间占比、截图数与异常截图数、崩溃记录数（内核报的进程退出行）。`--verify` 检查合并结果包含每份快照里的帧窗口，缺失时以 1 退出。

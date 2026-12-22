@@ -2,7 +2,7 @@
 
 [上游安装包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
 
-**社区分支 · [v0.3.5-preview.1](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.1)（2026-12-21）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
+**社区分支 · [v0.3.5-preview.2](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.2)（2026-12-22）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
 
 ## 1. 升级说明
 
@@ -18,6 +18,13 @@
 若升级期间更新过 Android，刷入前先按[槽位轮换说明](docs/plan/dual-boot-setup.md#6-android-系统内更新ota与槽位轮换)确认当前闲置槽位。
 
 ## 2. v0.3.x
+
+### [v0.3.5-preview.2](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.2)（2026-12-22，社区源码预览）
+
+- 合并上游 SPU、GNSS、天气、蓝牙传输与 GLD yInvert 更新，同时保留本分支的电量计、屏幕时间、USB 音频和 Windows 文件传输回归。
+- 修复打包流程没有检查启动卷根目录权限的问题，APFS 写入后会回读全部路径、权限、所有者和内容摘要。
+- 生成 M3E B 槽本地候选并确认 753 个 APFS 项仅有根目录与 AIR 权限变化；候选镜像未上传，也未在手机上刷写。
+- 真实 USB 主机控制器、DMA、CarPlay、iTunes 识别、原生电池页面和 TrollStore 分享入口仍需硬件联调。
 
 ### [v0.3.5-preview.1](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.1)（2026-12-21，社区源码预览）
 

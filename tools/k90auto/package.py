@@ -35,6 +35,7 @@ import subprocess
 import sys
 import zlib
 
+import package_bluetooth
 import package_video
 import package_root
 import package_diagnostics as diagnostics
@@ -624,7 +625,8 @@ def add_rest_jobs(root, cache):
         elif BLUETOOTH and path.name == "com.apple.bluetoothd.plist":
             job["ProgramArguments"] = ["/annibale/bin/bluetoothd"]
             job.pop("Program", None)
-            job["KeepAlive"] = True
+            job["KeepAlive"] = False
+            job["RunAtLoad"] = True
             env = job.setdefault("EnvironmentVariables", {})
             env.setdefault("BT_HCI_TRANSPORT", "H4:POSIX")
             env.setdefault("BT_CHIP", "ACI BT")
@@ -900,7 +902,7 @@ def main():
         shutil.copy2(audio, dest / AUDIO_PLUGIN.lstrip("/"))
     if BLUETOOTH:
         shutil.copy2(bluetool, dest / "bin/bluetool")
-        shutil.copy2(WORKSPACE / "ios26/rootfs/usr/sbin/bluetoothd", dest / "bin/bluetoothd")
+        package_bluetooth.patch_bluetoothd(WORKSPACE / "ios26/rootfs/usr/sbin/bluetoothd", dest / "bin/bluetoothd")
     if BB_PATCH_COMM_CENTER:
         with (OUT / "mkcommcenter.log").open("w") as log:
             subprocess.run([sys.executable, str(SRC_ROOT / "userland/mkcommcenter.py"), str(COMM_CENTER_SOURCE), str(OUT / "CommCenter.bbpatched")], stdout=log, stderr=log, check=True, cwd=SRC_ROOT)

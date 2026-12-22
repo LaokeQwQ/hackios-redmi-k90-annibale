@@ -10,9 +10,9 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[v0.3.5-preview.1 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.1)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
+**[v0.3.5-preview.2 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.2)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
 
-本次提供源码补丁、校验文件和离线回归结果。WSL 的 54 组定向检查已通过。尚未构建可刷入的系统镜像，也未在 K90 上验证这批改动。
+本次提供源码补丁、校验文件和离线回归结果。上游 SPU、GNSS、天气、蓝牙传输和 GLD yInvert 更新已合入，WSL 定向检查通过。黑屏根因对应的 B 槽 M3E 候选已在本地完成 APFS 回读验证，未上传设备镜像，也未在 K90 上验证这批改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md)。
 
 > [!WARNING]
 >
@@ -30,7 +30,7 @@
 | Windows 传输 | 改进开发工具的中文路径、分块读写和失败保护 | 资源管理器及 iTunes 原生识别仍缺 USB 设备栈 |
 | USB 音频与 CarPlay | UAC1 双声道播放队列、48 kHz 直通和 44.1 kHz 重采样已通过模拟测试。恢复车载能力变化通知 | USB 主机控制器、DMA、系统音频路由、数字耳机和车机联调 |
 | 文件分享 | 修复分享服务缓存分类，优化 APFS 大文件克隆 | 从「文件」分享 IPA 给 TrollStore 后无响应仍待原场景复测 |
-| 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态 | 实际断电、录像保存、首次加入和重连。截图保存问题仍待排查 |
+| 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态；启动卷根目录权限校验已加入打包流程 | B 槽 M3E 候选已完成离线回读；仍需真机验证实际开机动画、相机和首次加入重连 |
 
 ### 电池与亮屏面板
 
@@ -56,7 +56,7 @@
 本仓固定引用本分支的[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel/tree/main)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland/tree/main)。TrollStore 子模块沿用原版本。使用 Git 获取这三个子模块，GitHub 自动生成的源码压缩包不含子模块内容。
 
 ```sh
-git clone --branch v0.3.5-preview.1 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
+git clone --branch v0.3.5-preview.2 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
 cd hackios-redmi-k90-annibale
 git submodule status
 ```

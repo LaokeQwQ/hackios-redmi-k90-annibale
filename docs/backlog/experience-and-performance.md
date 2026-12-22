@@ -16,6 +16,7 @@
 | [G45](graphics.md#3-已解决归档) | 原神 ir3 `uclz` 中止：后端补丁真机验证通过，原神进入可操作场景，已归档 | 已归档 |
 | [G46](graphics.md#3-已解决归档) | 原神 3D 场景残余渲染缺陷：varying linkage 错位根因已修复，g51linkfix 轮真机画面全部正确，已归档 | 已归档 |
 | [G47](graphics.md#1-渲染与资源契约) | 原神开启兼容模式后画面冻结：compare 采样根因已修并真机验证；对话框确认按钮合成触摸不生效，开启后回归未做 | 修复中 |
+| [G48](graphics.md#1-渲染与资源契约) | OpenGL ES 颜色输出丢失 `yInvert`，导致星露谷、植物大战僵尸横屏画面与网易云自绘歌词层上下镜像；`g48t7` 轮网易云播放页与 GLES 无深度/带深度探针通过，星露谷与植物大战僵尸因未安装待验收 | 待验收 |
 | [G42](graphics.md#3-已解决归档) | 从桌面打开设置或 PiliPlus 后画面变白、上滑手势时变暗：已关闭 EDR 余量修复，`reuse-edroff` 轮桌面与应用帧亮度一致；恢复 EDR 的逐帧同步亮度契约见 P19 | 已归档 |
 | [G40](graphics.md#3-已解决归档) | PiliPlus 播放入口 ES3 context 失败与 media_kit 强解包闪退已修复；`g40p6` 播放、音频计数、暂停恢复和退出通过，无新增 `Runner` 崩溃 | 已归档 |
 | [G39](graphics.md#3-已解决归档) | [PiliPlus 文字与图标空白](../analysis/2026-12-14-rca-g39-impeller-binning.md)已在默认硬件分箱下修复。 | 已归档 |
@@ -90,12 +91,13 @@
 | --- | --- | --- |
 | [S3](platform.md) | 超过 35 °C 的 BQ、sysctl 与 IOKit 温度均已核对，powerd 温度分桶待验 | 待验收 |
 | [P2](platform.md) | 触觉反馈与手电档位 | 待验收 |
-| [P3](platform.md) | 四次设置扫描正常完成，噪声与固件一致，已关联发送速率实测 867 Mbit/s。固件取消、超时及高干扰漫游待验 | 待验收 |
+| [P3](platform.md) | 四次设置扫描正常完成，噪声与固件一致，已关联发送速率实测 867 Mbit/s。[#40](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/40#issuecomment-7890342332) 收包与重连修复待实测，固件取消、超时及高干扰漫游待验 | 待验收 |
 | [P27](platform.md) | 首次搜索并加入 Wi-Fi 等待约两分钟。已在宿主复现关联时丢弃排队扫描，原场景的耗时分布待查 | 待排查 |
 | [P28](platform.md) | 能扫描到 Wi-Fi，输入密码后提示无法加入网络。待核对故障机的关联请求汇总 | 待排查 |
 | [P13 无卡待机](platform.md) | [#5](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/5) 未复现状态栏持续转圈，待同版本有卡对照 | 待验收 |
 | [P13 RPMB](platform.md) | [#20](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/20) 联通单卡开机后无服务，待原机复测基带许可校验与持续注册 | 待验收 |
 | [P13 双卡](platform.md) | [#18](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/18) 电信与广电双卡时运营商显示和业务异常，待同机单卡对照 | 待排查 |
+| [P13 双卡](platform.md) | [#20 后续反馈](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/20#issuecomment-7904150476) 移动与联通双卡时卡 2 业务异常，已修改预置值，待真机对照 | 待验收 |
 | [P5](platform.md) | K90 已在 3 Mbaud 收齐短应答，完成固件下载、Reset 和系统交接。耳机配对、重连与持续音频待验 | 待验收 |
 | [P7](platform.md) | 蓝牙名称与扫描条件 | 待验收 |
 | [P8](platform.md) | 充电状态、功率、电池健康与按应用耗电显示 | 待验收 |

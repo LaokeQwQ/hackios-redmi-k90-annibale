@@ -19,6 +19,8 @@
 - [P13 蜂窝数据接手记录（2026-12-13）](progress/2026-12-13-task9-start-handover.md)：WDS Start 拒绝、档案读写复核、IPA 初始化差异及验收范围。
 - [蜂窝网络与天气的遗留问题和后续方向（2026-12-08）](plan/2026-12-08-cellular-weather-followup.md)：当前基带接入方式、注册停顿、短信、信号格、4G 选项、移动数据、sapd 与 Mescal 转发的现状和候选方向。
 - [S12 天气预报加载与桌面组件刷新技术设计（2026-12-21）](plan/2026-12-20-s12-mescal-forwarding-design.md)涵盖离线复核、请求竞速、旧缓存查询、作业回读与首帧验收。
+- [S12 天气查询延迟与桌面组件异常：根因与解决方案分析（2026-12-21）](analysis/2026-12-21-s12-weather-root-cause-options.md)：汇总 4 秒竞速配置、组件签名与缓存完整性、SAPd 职责以及各解决路径的边界。
+- [S12 天气系统真机基线（2026-12-21）](progress/2026-12-21-s12-weather-device-baseline.md)：现有载荷的主程序 CloudKit 回退、组件 CoreLocation 等待与 chronod watchdog 记录。
 - [待办与候选](backlog/README.md)：按系统、图形、多媒体、外设、工程查找技术细节和候选。
 - [12 月 2 日真机复测](progress/2026-12-02-device-fixes.md)：接近传感器、手电温控、照片后台任务，以及 USB 启动期间的桌面重启。
 - [11-29 批 29 用户可感知问题](progress/2026-11-29-batch29-results.md)：触觉 FIFO 流式播放、后摄对焦马达双向驱动、GPU 地址空间回收、开机管线预热的优先级反转、充电判据与浮充电压、传感器 listener 与基带设备树节点（s1a～s2d）。
@@ -152,9 +154,9 @@
 - [K90 指纹（Touch ID）能力可行性与详细设计（2026-12-20）](plan/2026-12-20-touchid-fingerprint-design.md)整理了小米 `mi_fp.ko` 与板级资源、23G90 平台判定和服务端调用链，列出真实录入、应用认证与锁屏各自的前提及验收步骤。
 - [P13 蜂窝尾项技术设计：IPA Q6 GSI 停机、MPSS SSR 与剩余验收（2026-12-20）](plan/2026-12-20-cellular-p13-remainder-design.md)：IPA 5.5 Q6 EE1 通道表、`gsi_halt_channel_ee` 寄存器序列、SSR 重启判定、弱信号／无卡／RPMB／界面验收矩阵与回退顺序。
 - [P14 传感器两条主线：IMU 与环境光／接近的详细分析与设计（2026-12-20）](plan/2026-12-20-sensors-imu-als-design.md)：SSC 现有订阅与公开数据面、CoreMotion／CoreBrightness／backboardd 消费契约、上游 HakiOS 对照、运动环形缓冲与采样率策略、后置光感与 registry 持久化设计。
-- [运动传感器 HID 接入与方向服务隔离（2026-12-21）](progress/2026-12-21-sensors-motion-hid.md)：accel/gyro 虚拟服务、CoreMotion 属性请求、公开 `CMMotionManager` 回调、`CMDeviceMotion` 零样本状态、方向服务触发 AOP 接口失败的隔离结果和三批真机健康记录。
-- [P14 deviceMotion 与 SPU 驱动接口分析（2026-12-21）](analysis/2026-12-21-p14-device-motion-spu.md)：原始 IMU 已通过公开 API，`CMDeviceMotion` 的 mode 与 `CLSPUHIDDriverInterface` provider 缺口，以及可选实现路径。
-- [P14 deviceMotion provider 详细设计（2026-12-21）](plan/2026-12-21-p14-device-motion-provider-design.md)：`AppleSPUHIDDevice` 契约、kext/XNU 方案比较、数据路径、回退和逐层验收。
+- [运动传感器 HID 接入与方向服务隔离（2026-12-21）](progress/2026-12-21-sensors-motion-hid.md)：accel/gyro/mag 虚拟服务、CoreMotion 属性请求、公开 `CMMotionManager` 与 `CMMagnetometerData` 回调、SPU 6-axis provider、`CMDeviceMotion` 与 Safari 横屏最终真机结果，以及独立方向服务隔离记录。
+- [P14 deviceMotion 与 SPU 驱动接口分析（2026-12-21）](analysis/2026-12-21-p14-device-motion-spu.md)：23G90 的 52 字节 type-3 报文、`IOHIDEventServiceFastPathClass` 接口、虚拟 HID 事件回调与 FastPath 的关系，以及旧零样本报文的静态对照。
+- [P14 deviceMotion SPU provider 详细设计（2026-12-21）](plan/2026-12-21-p14-device-motion-provider-design.md)：已落地的 provider 结构、type-3 字段布局、6-DoF 互补融合参数、线程边界、构建命令、真机读数和故障定位表。
 - [K90 硬件 GPS／GNSS 接入设计](plan/2026-12-20-gps-gnss-design.md)与 [P14 静态复核（2026-12-21）](analysis/2026-12-21-p14-gnss-contract.md)说明 V57 的 Eureka 选择、PDS 客户端分配、LOC 位置与测量转换、星历和真机验收条件。
 - [K90 有线充电、快充与电池管理详细设计（2026-12-20）](plan/2026-12-20-charging-design.md) 记录原厂 SC／SY 电荷泵识别分支、Buck 限流、双 NTC 防烧、MCA 事务与 PD 协商、iOS 充电上限及各阶段验收条件。
 - [K90 温控、调频与热保护详细设计（P10／P11／P12，2026-12-20）](plan/2026-12-20-thermal-clpc-design.md) 涵盖 Tarc 输入、IORegistry 与 CLPC／CPMS 功率请求、SCMI 故障恢复、PMIC LITE、ADC 和 Gen8 ACD。
