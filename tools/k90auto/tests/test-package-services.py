@@ -21,7 +21,7 @@ DAEMONS = Path("System/Library/LaunchDaemons")
 SETTINGS_AGENT = "com.apple.ScreenTimeSettingsAgent"
 CONFIG = "com.apple.configd"
 LOCAL = "com.apple.mobile.lockdown"
-LABELS = [diag.POWER_JOB, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG]
+LABELS = [diag.POWER_JOB, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG, *diag.DETAIL_PROVIDERS]
 
 
 def fixture(label):
@@ -49,8 +49,16 @@ def fixture(label):
                     if topic == diag.MIGRATION else dict(SettingsGroups=[group]))
         job["LaunchEvents"] = {topic: {name: criteria for name in names},
                                "com.apple.notifyd.matching": {"other": {}}}
-    if label == diag.USAGE_AGENT:
-        job["LaunchEvents"][diag.NOTIFY].update({name: {"Notification": name} for name in diag.USAGE_NOTIFICATIONS})
+    if label in diag.SCREEN_NOTIFY:
+        job["LaunchEvents"][diag.NOTIFY].update({name: {"Notification": name} for name in diag.SCREEN_NOTIFY[label]})
+    if label in diag.SCREEN_DIST:
+        job["LaunchEvents"][diag.DISTRIBUTED] = deepcopy(diag.SCREEN_DIST[label])
+    if label in diag.DETAIL_PROVIDERS:
+        program, user, names = diag.DETAIL_PROVIDERS[label]
+        job["ProgramArguments"] = [program]
+        job["MachServices"] = dict.fromkeys(names, True)
+        if user:
+            job["UserName"] = user
     return job
 
 
@@ -121,10 +129,14 @@ def exercise(root, source):
                 retained = job.get("LaunchEvents", {}).get(topic)
                 expected = originals[label]["LaunchEvents"][topic] if env.get("SCREEN_TIME_EVENTS") == "1" else None
                 assert retained == expected
-            if label == diag.USAGE_AGENT:
+            if label in diag.SCREEN_NOTIFY:
                 notifications = job.get("LaunchEvents", {}).get(diag.NOTIFY, {})
-                names = diag.USAGE_NOTIFICATIONS if env.get("SCREEN_TIME_EVENTS") == "1" else ()
+                names = diag.SCREEN_NOTIFY[label] if env.get("SCREEN_TIME_EVENTS") == "1" else ()
                 assert notifications == {n: originals[label]["LaunchEvents"][diag.NOTIFY][n] for n in names}
+            if label in diag.SCREEN_DIST:
+                subscriptions = job.get("LaunchEvents", {}).get(diag.DISTRIBUTED, {})
+                keys = diag.SCREEN_DIST[label] if env.get("SCREEN_TIME_EVENTS") == "1" else ()
+                assert subscriptions == {n: originals[label]["LaunchEvents"][diag.DISTRIBUTED][n] for n in keys}
         return package.SERVICE_TRIALS, cache, bodies
 
     baseline = build("base", {})
@@ -149,8 +161,8 @@ def exercise(root, source):
     assert not any(label not in LABELS + [LOCAL] for label in
                    [job["Label"] for job in all_on[1]["LaunchDaemons"].values()])
 
-    def check_damage(label, corrupt, reason):
-        enabled, altered, data = deepcopy(screen)
+    def check_damage(label, corrupt, reason, profile=screen):
+        enabled, altered, data = deepcopy(profile)
         path = "/LaunchDaemons/" + label + ".plist"
         job = altered["LaunchDaemons"]["/System/Library" + path]
         corrupt(job)
@@ -169,6 +181,20 @@ def exercise(root, source):
                  "settings group")
     check_damage(SETTINGS_AGENT, lambda j: j["MachServices"].pop(diag.SCREEN_ENDPOINTS[SETTINGS_AGENT]),
                  "missing or conflicting")
+    check_damage("com.apple.ScreenTimeAgent", lambda j: j["LaunchEvents"][diag.NOTIFY].pop(diag.FIRST_UNLOCK),
+                 "activity notifications")
+    check_damage("com.apple.dmd", lambda j: j["LaunchEvents"][diag.DISTRIBUTED].clear(),
+                 "distributed notifications")
+    check_damage(diag.USAGE_AGENT, lambda j: j["LaunchEvents"][diag.DISTRIBUTED].update(unrelated={}),
+                 "distributed notifications")
+    check_damage("com.apple.storagedatad", lambda j: j.update(Disabled=True), "missing or disabled", all_on)
+    check_damage("com.apple.storagedatad", lambda j: j.update(UserName="root"), "detail provider", all_on)
+    check_damage("com.apple.storagekitd", lambda j: j["MachServices"].pop("com.apple.storagekitd.dm"),
+                 "missing or conflicting", all_on)
+    check_damage("com.apple.cache_delete", lambda j: j.update(ProgramArguments=["/unexpected"]),
+                 "detail provider", all_on)
+    check_damage("com.apple.PerfPowerServicesExtended", lambda j: j.update(RunAtLoad=True),
+                 "startup trigger", all_on)
     bad = deepcopy(cache)
     job = bad["LaunchDaemons"]["/System/Library" + power]
     job["KeepAlive"] = True
@@ -187,7 +213,7 @@ def exercise(root, source):
     del local["Sockets"]["MyIPv6Socket"]["SockNodeName"]
     ubodies[path] = plistlib.dumps(local)
     rejected(lambda: diag.verify_service_trials(usb, ucache, ubodies.__getitem__), "loopback")
-    print("PASS: baseline, explicit off, isolated and combined PowerLog, Screen Time and USB trials, 18 negative controls")
+    print("PASS: baseline, explicit off, isolated and combined PowerLog, Screen Time and USB trials, 26 negative controls")
 
 
 if __name__ == "__main__":

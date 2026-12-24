@@ -2,7 +2,9 @@
 
 本轮工作保持 K90 在 Android A 槽，所有改动先在 Windows/WSL 离线树验证。没有把本轮源码写入手机，也没有把设备专属镜像、日志或 MAC 地址放入仓库。
 
-## 已落地
+> 这是 12 月 22 日的历史记录。12 月 24 日已切到上游等待队列处理；没有唤醒时不得重复发起操作，原有重试夹具不再代表当前实现。最新状态见[逐项核查](2026-12-24-issue-coverage.md)。
+
+## 1. 已落地
 
 ### 基带 PAS 重试
 
@@ -30,7 +32,7 @@ loader 的 `oem android` 成功更新 Android 槽和 UFS Boot LUN 后，会在�
 
 这让正式根盘包含 Screen Time、PerfPowerServices 和 USBHost 事件所需的 launch jobs。它不能伪造历史数据；首次启动后仍需在设备上观察事件是否持续产生，以及 PowerLog 是否引入额外待机功耗。
 
-## 现场证据与边界
+## 2. 现场证据与边界
 
 - 旧 B 槽镜像运行的是 dirty 的旧内核 build-id，因此旧日志不能证明本轮源码已经在设备上。
 - 旧日志没有出现蓝牙波特率切换、HCI reset、serving 或 A2DP stream，只有上层 profile 注册；不能把配对记录当成蓝牙控制器已工作。
@@ -39,7 +41,7 @@ loader 的 `oem android` 成功更新 Android 槽和 UFS Boot LUN 后，会在�
 - 现场没有 TouchID、2D FaceID 或可工作的 BiometricKit endpoint 证据；没有伪造生物识别服务。
 - Siri、Apple 登录、LDAC、CarPlay、真实 USB 音频、截屏按键和视频模式仍需各自的真机日志与硬件路径，不能用宿主测试冒充完成。
 
-## 离线验证
+## 3. 离线验证
 
 已通过：
 
@@ -55,7 +57,7 @@ loader 的 `oem android` 成功更新 Android 槽和 UFS Boot LUN 后，会在�
 
 未通过或未运行的项目是宿主环境缺少 Darwin CoreFoundation/IOKit、Windows 缺少编译器的既有限制，不代表本轮代码已经在真机通过。
 
-## 下一步
+## 4. 下一步
 
 1. 以本轮内核和 userland 重新生成完整 B 槽候选镜像，并核对 payload build-id、root APFS 753 项、AVB 和 loader hash。
 2. 在用户明确切到 B 槽后观察基带 `PAS_AUTH... rc=0`、SMP2P READY、GLINK、QMI/WDS，以及蓝牙 baud switch、taken、reset、serving 四组日志。

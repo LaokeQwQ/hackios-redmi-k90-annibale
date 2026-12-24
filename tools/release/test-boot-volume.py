@@ -47,8 +47,18 @@ class BootVolume(unittest.TestCase):
         private = localfiles.tree_digest(self.root, include_root=True)
         self.pack()
         entries = localfiles.tree(self.root)
+        # mkapfs now also repairs the volume root, independent of the staging tree.
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+        boot.verify_image(self.image, "annibale", self.root, entries)
         with self.assertRaisesRegex(ValueError, "0755 boot directory"):
-            boot.verify_image(self.image, "annibale", self.root, entries)
+            boot.check_tree(self.root)
+        # Even if a legacy writer returns 0700 for inode 2, reject it at readback.
+        meta, _ = boot.records(self.image, "annibale", keep_bodies=False)
+        self.assertEqual(meta["/"]["mode"], 0o40755)
+        meta["/"]["mode"] = 0o40700
+        with patch.object(boot, "records", return_value=(meta, {})):
+            with self.assertRaisesRegex(ValueError, "0755 boot directory"):
+                boot.verify_image(self.image, "annibale", self.root, entries)
         boot.stage_root(self.root)
         self.assertEqual(localfiles.tree_digest(self.root), old)
         self.assertNotEqual(localfiles.tree_digest(self.root, include_root=True), private)

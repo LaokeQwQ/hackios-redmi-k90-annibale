@@ -74,6 +74,33 @@ USAGE_NOTIFICATIONS = ("SignificantTimeChangeNotification",
                        USAGE_AGENT + ".registration.now-playing",
                        USAGE_AGENT + ".registration.video",
                        USAGE_AGENT + ".registration.web-domain")
+# 23G90 subscriptions. The bundle must carry the native declaration, never
+# manufacture a launch notification, fake a first unlock, or force a daemon up.
+DISTRIBUTED = "com.apple.distnoted.matching"
+FIRST_UNLOCK = "com.apple.mobile.keybagd.first_unlock"
+SCREEN_NOTIFY = {
+    USAGE_AGENT: USAGE_NOTIFICATIONS,
+    "com.apple.ScreenTimeAgent": (FIRST_UNLOCK,),
+    "com.apple.dmd": (FIRST_UNLOCK, "SignificantTimeChangeNotification", "com.apple.dmd.budget.didChange"),
+}
+SCREEN_DIST = {
+    USAGE_AGENT: {USAGE_AGENT + ".distributed-notification.duet-sync-coordinator-did-idle":
+                  {"Name": "_DKSync2CoordinatorDidIdleNotification"}},
+    "com.apple.dmd": {name: {"Name": name} for name in
+                      ("com.apple.LaunchServices.applicationRegistered",
+                       "com.apple.framework.ctcategories.categoriesdidchange")},
+}
+# Providers already present in the stock input. Settings displays volume
+# totals separately from per-app sizes. Do not infer one from the other.
+DETAIL_PROVIDERS = {
+    "com.apple.PerfPowerServicesExtended": ("/usr/libexec/PerfPowerServicesExtended", None,
+                                           ("com.apple.powerlog-GRRRR-FULL", "com.apple.powerlogd.XPCService.xpc")),
+    "com.apple.storagedatad": ("/usr/libexec/storagedatad", "mobile", ("com.apple.storagedatad",)),
+    "com.apple.storagekitd": ("/usr/libexec/storagekitd", None, ("com.apple.storagekitd", "com.apple.storagekitd.dm")),
+    "com.apple.cache_delete": ("/System/Library/PrivateFrameworks/CacheDelete.framework/deleted", "mobile",
+                               ("com.apple.cache_delete", "com.apple.cache_delete.private",
+                                "com.apple.cache_delete.public")),
+}
 SCREEN_ENDPOINTS = {
     "com.apple.ScreenTimeAgent": "com.apple.ScreenTimeAgent.settings",
     "com.apple.ManagedSettingsAgent": "com.apple.ManagedSettingsAgent",
@@ -139,6 +166,15 @@ def verify_service_trials(trials, cache, read_body):
     elif any(job.get("Label") == POWER_JOB for job in jobs.values()):
         raise ValueError("stale PowerLog trial: rebuild the base without PerfPowerServices")
 
+    if trials["powerlog_trial"] and trials["screen_time_events"]:
+        for label, (program, user, endpoints) in DETAIL_PROVIDERS.items():
+            provider = check_job(label)
+            if (provider.get("Program", program) != program or provider.get("ProgramArguments") != [program]
+                    or provider.get("UserName") != user):
+                raise ValueError(f"{label}: invalid detail provider program or user")
+            for name in endpoints:
+                check_endpoint(provider, name)
+
     if trials["screen_time_events"]:
         for label, endpoint in SCREEN_ENDPOINTS.items():
             job = check_job(label)
@@ -161,9 +197,11 @@ def verify_service_trials(trials, cache, read_body):
                     groups = criteria.get("SettingsGroups")
                     if not isinstance(groups, list) or group not in groups:
                         raise ValueError(f"{label}: missing settings group for {name}")
-            if label == USAGE_AGENT and events.get(NOTIFY) != {
-                    name: {"Notification": name} for name in USAGE_NOTIFICATIONS}:
+            if events.get(NOTIFY, {}) != {
+                    name: {"Notification": name} for name in SCREEN_NOTIFY.get(label, ())}:
                 raise ValueError(f"{label}: unexpected or missing activity notifications")
+            if events.get(DISTRIBUTED, {}) != SCREEN_DIST.get(label, {}):
+                raise ValueError(f"{label}: unexpected or missing distributed notifications")
     else:
         for job in jobs.values():
             label = job.get("Label")
@@ -171,7 +209,8 @@ def verify_service_trials(trials, cache, read_body):
                 topic, names = SCREEN_EVENTS[label]
                 events = job.get("LaunchEvents", {})
                 if (set(names).intersection(events.get(topic, {})) or
-                        (label == USAGE_AGENT and set(USAGE_NOTIFICATIONS).intersection(events.get(NOTIFY, {})))):
+                        set(SCREEN_NOTIFY.get(label, ())).intersection(events.get(NOTIFY, {})) or
+                        set(SCREEN_DIST.get(label, {})).intersection(events.get(DISTRIBUTED, {}))):
                     raise ValueError("stale Screen Time trial: rebuild the base with SCREEN_TIME_EVENTS=0")
 
     # This job comes from the earlier userland/build.sh stage. Refuse a stale staging

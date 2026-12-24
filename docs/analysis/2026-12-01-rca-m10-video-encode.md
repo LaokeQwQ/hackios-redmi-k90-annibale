@@ -71,7 +71,7 @@ K90 单变量验证仅替换日常 ramdisk 中的 `libannibale-vt.dylib` 与 `li
 | 默认 `video_encode_test avc1` | 首错 `-12908`，0 帧输出 | 仍为 `-12908`（23G90 `H264SW` 无编码器导出） |
 | `AVAssetWriter` HEVC 写 `.mov` | `startWriting` 报 `-11834` | 未进程内注册时 `startWriting` 仍报 `-11834`；进程内注册后 `startWriting` 成功，第 1 帧 `append` 报 `-11834`/`-12908` |
 
-同轮健康检查确认 `SpringBoard`、`backboardd`、`input26-service`、`cameracaptured`、`videocodecd`、`bluetoothd` 稳定，全轮零 `10004003` 超时。`AVAssetWriter` 追加帧失败已在 12 月 18 日定因，见第 13 节；系统相机录像落盘 MOV 与 H.264 编码仍按 M10 继续跟踪。[K90 编码验证](../../out/m10-hevc-encode/daily/m10-results.json) · [健康检查](../../out/m10-hevc-encode/daily/final-health.json)
+同轮健康检查确认 `SpringBoard`、`backboardd`、`input26-service`、`cameracaptured`、`videocodecd`、`bluetoothd` 稳定，全轮零 `10004003` 超时。`AVAssetWriter` 追加帧失败已在 12 月 18 日定因，见第 13 节；系统相机录像落盘 MOV 与 H.264 编码仍按 M10 继续跟踪。K90 编码验证（本地 `out/m10-hevc-encode/daily/m10-results.json`） · 健康检查（本地 `out/m10-hevc-encode/daily/final-health.json`）
 
 ## 11. 12 月 14 日跨进程 AVC 实验
 

@@ -77,7 +77,7 @@ fastboot -s xnuloader getvar result
 ```
 
 - 先上传载荷，再执行 `oem ramdisk` 并上传启动卷。运行前核对 `ramdisk-state` 的已接收长度和总长度均等于启动卷大小。K90 的常规 iOS 26 载荷要求实际窗口至少 6 GiB、按 32 MiB 对齐，且至多为载荷指定的 `memsize`。例如 4 MiB 启动卷和 9 GiB 实际窗口对应 `ready 400000 400000 240000000`。
-- `bootcpu=7` 让内核从 MPIDR `0x10100` 的核启动，loader 留在当前 CPU 上处理 USB。
+- `bootcpu=5` 让内核从 MPIDR `0x500` 的中核启动，loader 留在核 0 上处理 USB。`cpumask=0x3f` 从启动核起依次取核 5、6、4、7、3、2。
 - 结束运行用 `fastboot -s xnuloader oem stop`，或在触摸屏五指同时按住 1.5 秒（`annibale_input.c` 的 `exit_hold_elapsed()`，退回前自动同步 `/private/var` 并停止 Wi-Fi），再查询 `result`。五指只在插着线开机、线仍插着时生效；退回后 loader 停在 Fastboot 不自动重启。
 - 通过 `fastboot -s xnuloader oem "sh ..."` 执行命令时，命令正文长度必须 `<= 119` 字节（建议统一用 `tools/k90auto/rsh.py`），超长包（`> 511` 字节）会导致 DWC3 `USB_EP_OUT` 返回 `CompleteError` 并在本次启动周期内置 `usb_out_lost = 1` 隔离接收端点，详见 [USB 恢复经验 §6.6](../analysis/2026-10-25-usb-recovery-lessons.md#66-oem-sh-超长命令导致-usb_ep_out-端点永久隔离与五指退回问题)。
 - 带 GPU 的载荷（`make-payload.py` 默认 `adreno8=23 adreno8_keep=1 adreno8_return=0`）停止后不返回 loader，约 50 秒后 loader 报 `hung-held`，按第 5、6 节保存日志后复位，过程见[无人值守收尾](../analysis/2026-10-28-unattended-teardown.md)。`GPU_STAGE=0` 打包的载荷不启用 GPU，内核可以返回 loader。
@@ -102,6 +102,38 @@ python3 tools/k90auto/ui.py "$ROUND_DIR" open com.apple.Preferences
 应用启用辅助功能探针时用 `ui.py "$ROUND_DIR" tap 文字`。没有探针时先取当前画面的截图，再用 `ui.py "$ROUND_DIR" tap-at X Y`，坐标为从左上起算的宽、高比例。
 
 冷启动后先等运行器写出 `run/boot-unlocked`。已在运行的轮次要开始联机测试时，先运行 `python3 tools/k90auto/wifi-ready.py "$ROUND_DIR"`，再用 `ui.py ... open`。检查读取 `en0` 的链路、IPv4 和默认路由，不发送探测流量。若截图已显示桌面但解锁确认迟到，等启动活动结束后重跑同一条 `ui.py` 命令。
+
+### 4.2 待机功耗与整片睡眠
+
+接着 USB 时芯片不进入整片睡眠。测量前先用 `ui.py "$ROUND_DIR" lock` 熄屏，写 `kern.annibale.battery_only=1` 只用电池，再让 loader 停止访问 USB：
+
+```sh
+fastboot -s xnuloader oem usb-rest 300   # 1～900 秒，期间手机不响应任何命令
+```
+
+- 时间到后 25 秒内必须发出一条命令，例如 `fastboot -s xnuloader getvar product`。loader 收不到命令会重启手机。
+- 长时间待机在首尾各读一次 `kern.annibale.battery_charge_uah`，中间不采样。电量计分辨率为 1 mAh，时长至少取 15 分钟。
+- `kern.annibale.soc_sleep` 给出晶振停止（`aosd`）和内存自刷新（`ddr`）的次数与时间，`kern.annibale.chip_sleep` 给出整片睡眠次数、各设备的拦截次数和唤醒中断号，带星号的设备当前正在工作。现在的内核在整片睡眠期间让内存保持工作，`aosd` 与 `ddr` 一直为 0 属于正常。
+- 开机后 4～5 分钟内基带的定位会话会让这两项停住。先确认 `kern.annibale.subsystem_sleep` 中 modem 的次数在增加。
+- `fastboot -s xnuloader getvar core-sleep` 给出 loader 所在核心的睡眠统计。`oem core-sleep off|core|cluster|system` 在同一次开机内限制它能请求的深度，用于对照。
+- 查找唤醒来源时，把观察时长（毫秒）写入 `kern.annibale.thread_wakes_ms`，再读 `kern.annibale.thread_wakes`，得到这段时间内切换次数最多的线程及运行时间。`kern.annibale.task_io` 列出各进程启动以来的存储读写量。
+- 测完写 `kern.annibale.battery_only=0` 恢复充电。
+
+计数的含义与原厂对照见[息屏待机功耗与芯片级睡眠](../analysis/2026-12-23-soc-sleep-standby.md)。
+
+### 4.3 锁屏与唤醒回归
+
+刷写或发布前必须做一次。待机轮次全程熄屏，不会执行 SpringBoard 的亮屏代码，不能代替这项检查。
+
+```sh
+python3 tools/k90auto/rsh.py - ps                                  # 记下 SpringBoard 与 backboardd 的进程号
+python3 tools/k90auto/rsh.py - "/annibale/bin/anntouch button lock"  # 熄屏，等待几秒
+python3 tools/k90auto/rsh.py - "/annibale/bin/anntouch button lock"  # 亮屏，等待 3 秒后再读一次进程号
+```
+
+- 至少重复三次，其中一次熄屏 20 秒以上。两个进程号都不变为成功。
+- 再列出 `/private/var/mobile/Library/Logs/CrashReporter`，确认没有新的 `SpringBoard-*.ips`。
+- 模拟按键不经过按键和触控芯片的中断。手指单击和实体电源键仍需用手各试一次。
 
 ## 5. 读取日志和截图
 

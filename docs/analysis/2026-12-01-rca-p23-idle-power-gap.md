@@ -494,7 +494,7 @@ K90 的 `apss-sleep-ro`（内核 `6cdf5b57029b`、实载 `f648326a289d`）读到
 
 `ufs-idle-timer` 使用相同辅助盘、启动卷和参数，只换内核（`2005b23b151e`，实载 `ec3688970b41`）。锁屏约 122 秒内，峰值带宽请求累计从 29.10 秒降至 7.16 秒；97 次申请和区间内的撤回均未报告失败，UFS 读错误、写错误和拒绝计数全为 0。
 
-候选轮 UFS 读取 71.7 MiB、写入 32.2 MiB，均高于基线。平均估算负载为 3.919 W，起始电池温度也高 0.80 °C。两轮尚不足以判断节电收益；后续构建只在 `ufs_bw_idle_timer=1` 时使用独立定时器。读数只计驱动的请求状态，未测实际总线带宽或 UFS 链路驻留时间。
+候选轮 UFS 读取 71.7 MiB、写入 32.2 MiB，均高于基线。平均估算负载为 3.919 W，起始电池温度也高 0.80 °C。两轮尚不足以判断节电收益；后续构建只在 `ufs_bw_idle_timer=1` 时使用独立定时器；12-23 起定时器始终启用，该参数已删除，见[存储带宽归还](2026-12-23-soc-sleep-standby.md#109-存储带宽归还被推迟)。读数只计驱动的请求状态，未测实际总线带宽或 UFS 链路驻留时间。
 
 晚窗口改为先测定时器，再测看门狗。两档使用同一内核、辅助盘和启动卷，均在解锁标记约 602 秒后锁屏。两档均关闭 C4、CL5 和实体基带，Wi-Fi 轮询为 5 ms。
 
@@ -1038,7 +1038,26 @@ XNU 12377 的 `kmem_alloc_contig()` 用 `mask` 约束虚拟地址，用 `pnum_ma
 
 1. [Wi-Fi 省电请求](../../hackios-xnu-kernel/wifi/lx/src/lx_join.c)：`normal` 和 `ifpc` 的 Apple80211 退出汇总分别有 71 和 70 种请求，均只见一次 `get 5 (POWERSAVE)`，未见 `set 5`。这两轮没有测到系统主动设置省电。
 2. [ath12k 回调](../../hackios-xnu-kernel/tools/mk-ath12k.sh)：当前引入的 Linux 7.0.14 在 `wifi7/hw.c` 为 WCN7850 开启 `supports_sta_ps`。`mac.c` 的 `ath12k_mac_op_vif_cfg_changed()` 不处理 `BSS_CHANGED_PS`。只有 `ath12k_mac_op_link_info_changed()` 把它传给 `ath12k_mac_bss_info_changed()`，再由 `ath12k_mac_vif_setup_ps()` 配置固件。移植层原先只通知前者，已改为通知后者。[宿主测试](../../hackios-xnu-kernel/tools/tests/test-annibale-wifi-powersave.py)在旧实现上复现开启请求丢失，修正后开、关请求均到达链路回调，关联仍走接口回调。修正后整核构建成功（`37f18990633e`），本节真机数据均采自修正前。
-3. [MHI 唤醒请求](../../hackios-xnu-kernel/xnu/files/bsd/dev/mhi/mhi_pcie_fw.c)：`card_link_setup()` 在下载前清除端点 ASPM 位，`mhi_pcie_radio_boot()` 在启动后调用 `mhi_pcie_wake()`，向通道 127 写入 1 并持续保持。[寄存器访问](../../hackios-xnu-kernel/wifi/lx/ath12k/lx_pci.c)依赖这个条件。先核对根端口和端点的链路控制寄存器、MHI 状态和空闲期间的寄存器访问，再设计按需唤醒与释放。直接撤销保持请求可能使网卡休眠期间的访问失效。
+3. [MHI 唤醒请求](../../hackios-xnu-kernel/xnu/files/bsd/dev/mhi/mhi_pcie_fw.c)：`card_link_setup()` 在下载前清除端点 ASPM 位，`mhi_pcie_radio_boot()` 在启动后调用 `mhi_pcie_wake()`，向通道 127 写入 1 并持续保持。[寄存器访问](../../hackios-xnu-kernel/wifi/lx/ath12k/lx_pci.c)依赖这个条件。先核对根端口和端点的链路控制寄存器、MHI 状态和空闲期间的寄存器访问，再设计按需唤醒与释放。直接撤销保持请求可能使网卡休眠期间的访问失效。12-22 已实现按需唤醒，见[Wi-Fi 芯片与链路休眠](2026-12-22-display-clock-and-scroll-power.md#16-wi-fi-芯片与链路休眠)。
 4. [供电](../../hackios-xnu-kernel/xnu/files/bsd/dev/mhi/mhi_pcie_power.c)：日常 `pcie_smps_hpm=1` 为五路开关稳压器请求高功率模式。独立收益尚未测量。后续对照需要同时验收固件下载、关联、锁屏收包、唤醒和蓝牙重连。
 
 本地记录在 `docs/progress/evidence/k90auto/p23-1214/`。`ios-summary.txt` 和 `parts-summary.txt` 分别记录两组窗口，各轮原始读数见 `reuse-<轮次>/run/idle-sample-*.json`。保留 `reuse-c4again` 供 LPI 与 C4 复测，`reuse-restore` 供日常参数对照。下一版同条件基线通过后可替换这两份载荷。
+
+### 11.26 滚动、亮屏与锁屏功率（12 月 22 日）
+
+轮次 `reuse-perf1222`，内核、根盘与启动参数见[手势基线 §6](2026-12-09-ui-gestures-120hz-baseline.md#6-连续翻页的掉帧拆分2026-12-22)。C4、CL5 关闭，亮度请求值 858。整机负载取 USB 输入减电池吸收功率，每约 5 秒一个样本。标注充电的窗口含充电转换损耗，读数偏高。
+
+| 顺序 | 场景 | 时长（秒） | 负载均值（W） | 范围（W） | 供电 |
+|---:|---|---:|---:|---|---|
+| 1 | 桌面静置，后台仍忙 | 51 | 2.95 | 1.96～6.82 | 充电 |
+| 2 | 第 1、2 页连续翻页 | 59 | 8.70 | 6.37～12.08 | 充电 |
+| 3 | 桌面静置 | 46 | 2.43 | 1.92～3.46 | 充电 |
+| 4 | 第 2 页与 App 资源库往返 | 44 | 10.26 | 7.65～13.26 | 充电 |
+| 5 | 锁屏 | 46 | 1.41 | −0.05～1.92 | 由充电转为停充，不单独采用 |
+| 6 | 锁屏，`searchd` 有活动 | 49 | 1.84 | 1.36～2.91 | 满电停充 |
+| 7 | 第 1、2 页连续翻页 | 44 | 9.33 | 6.40～12.74 | 电池补充供电 |
+| 8 | 锁屏 | 49 | 1.59 | 1.39～1.76 | 满电停充 |
+
+- 锁屏时面板帧计数不变，两个 CPU 簇有 97%～100% 的时间在最低档，用户进程合计占单核 4%～9%。定时中断仍为每秒 1,091～1,162 次。
+- Wi-Fi 省电请求分发修正已在本内核中，锁屏负载与 12 月 14 日的 1.415～1.448 W 相比未见下降。本轮未核对固件是否收到请求，窗口也短于当时的 120 秒。
+- 连续翻页比桌面静置高约 6～7 W。CPU、GPU、面板与内存各占多少没有单独测量。

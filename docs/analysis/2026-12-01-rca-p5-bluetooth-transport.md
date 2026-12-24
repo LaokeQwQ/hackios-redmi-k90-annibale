@@ -183,60 +183,60 @@ P6 宿主测试从内核 `7088fb0b` 提取生产 UART 写入、停止、轮询�
 
 启动故障的后续复现与恢复见[第 26 节](#26-p6-低速握手失败后的蓝牙服务重启)。会话拆除与 IBS 唤醒仍按[平台待办 P6](../backlog/platform.md#1-已有实现的验收与连接问题)跟踪。
 
-12 月 5 日的环境传感器回归又遇到一次 115200 baud 启动失败。16 倍采样在发送 ROM 查询前已收到 185 字节，TX 超时时软件缓冲占用 4093 字节。32 倍采样再次超时，缓冲达到 4096 字节。在两次放弃 ROM 查询后的快照中，GENI 状态均为 `0x41000`，TX FIFO 为零，RX FIFO 状态为 `0x9000002f`。上一轮在 16 倍采样即收到版本，随后完成 Reset 和系统交接。两轮载荷有传感器改动，未取得 CTS 边沿与 TX 的先后顺序。本轮失败发生在读取 ROM 版本阶段，尚未开始下载或切高速。[脱敏启动对照](../../out/p14-env-device.ryfzyaf_/p6-handshake-comparison.txt) · [留机状态](../../out/p14-env-device.ryfzyaf_/health-late.json)
+12 月 5 日的环境传感器回归又遇到一次 115200 baud 启动失败。16 倍采样在发送 ROM 查询前已收到 185 字节，TX 超时时软件缓冲占用 4093 字节。32 倍采样再次超时，缓冲达到 4096 字节。在两次放弃 ROM 查询后的快照中，GENI 状态均为 `0x41000`，TX FIFO 为零，RX FIFO 状态为 `0x9000002f`。上一轮在 16 倍采样即收到版本，随后完成 Reset 和系统交接。两轮载荷有传感器改动，未取得 CTS 边沿与 TX 的先后顺序。本轮失败发生在读取 ROM 版本阶段，尚未开始下载或切高速。脱敏启动对照（本地 `out/p14-env-device.ryfzyaf_/p6-handshake-comparison.txt`） · 留机状态（本地 `out/p14-env-device.ryfzyaf_/health-late.json`）
 
-宿主复现了 TX 超时恢复中的两个独立问题。TX 取消期间，RX 完成和溢出标志可能已置位，旧代码会一并清除，导致后续 RX 轮询错过完成通知。现在取消只清对应收发方向的中断状态。FIFO 最后一个字仅有 1 至 3 字节有效时，驱动按实际长度检查软件缓冲余量。上述真机失败时还有 47 个字，缓冲余量不足以容纳下一个满字。这两项修复均有宿主回归，尚未确认能恢复该次 ROM 握手。[修复前断言](../../out/p6-rom-uart.PiSlTHrb/before.log) · [定向回归](../../out/p6-rom-uart.PiSlTHrb/host.log)
+宿主复现了 TX 超时恢复中的两个独立问题。TX 取消期间，RX 完成和溢出标志可能已置位，旧代码会一并清除，导致后续 RX 轮询错过完成通知。现在取消只清对应收发方向的中断状态。FIFO 最后一个字仅有 1 至 3 字节有效时，驱动按实际长度检查软件缓冲余量。上述真机失败时还有 47 个字，缓冲余量不足以容纳下一个满字。这两项修复均有宿主回归，尚未确认能恢复该次 ROM 握手。修复前断言（本地 `out/p6-rom-uart.PiSlTHrb/before.log`） · 定向回归（本地 `out/p6-rom-uart.PiSlTHrb/host.log`）
 
-首次 ROM 命令的发送路径新增三个只读采样点，分别位于发送前、首次遇到 RX 空间不足以及 TX 超时处，记录单调时间、CTS 和 FIFO 状态。发送结束后再输出已记录的采样。数据可用于判断在这些时刻控制器是否允许发送。第 23 节记录了 K90 失败轮的三个采样点。[串口实现](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_bt_uart.c) · [超时模型四例](../../out/p6-rom-uart.PiSlTHrb/section17/results.txt) · [248 项宿主回归](../../out/p6-p11-host.bobphur2/host-full.log)
+首次 ROM 命令的发送路径新增三个只读采样点，分别位于发送前、首次遇到 RX 空间不足以及 TX 超时处，记录单调时间、CTS 和 FIFO 状态。发送结束后再输出已记录的采样。数据可用于判断在这些时刻控制器是否允许发送。第 23 节记录了 K90 失败轮的三个采样点。[串口实现](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_bt_uart.c) · 超时模型四例（本地 `out/p6-rom-uart.PiSlTHrb/section17/results.txt`） · 248 项宿主回归（本地 `out/p6-p11-host.bobphur2/host-full.log`）
 
-发送成功后的应答读取另有一个可复现的问题。宿主在匹配的 21 字节 ROM 版本应答前放入 16 个合法厂商事件，旧驱动返回超时，21 字节仍在接收队列。改为在一次应答时限内持续匹配命令后，两个事件长度的用例均完整读回应答，后续无关包仍在队列。事件体为构造的数据，长度取自历史记录。真机首次发送失败时尚未进入这段代码。现存的三个头字节也不足以鉴定厂商事件内容。[修复对照](../../out/p6-rom-events.ml2hrj2u/RESULTS.md)
+发送成功后的应答读取另有一个可复现的问题。宿主在匹配的 21 字节 ROM 版本应答前放入 16 个合法厂商事件，旧驱动返回超时，21 字节仍在接收队列。改为在一次应答时限内持续匹配命令后，两个事件长度的用例均完整读回应答，后续无关包仍在队列。事件体为构造的数据，长度取自历史记录。真机首次发送失败时尚未进入这段代码。现存的三个头字节也不足以鉴定厂商事件内容。修复对照（本地 `out/p6-rom-events.ml2hrj2u/RESULTS.md`）
 
 ## 18. 12 月 5 日的 3 Mbaud 切换与 NVM 应答
 
-内核 `8533cb23` 在读取 ROM 版本后发送 `0xfc48`。串口发送结束后切换主机速率，再读取 ROM 版本核对 SoC 和 ROM 身份，随后才开始下载。NVM tag 17 使用当前传输速率。次序参照[小米 WCN7850 初始化](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/annibale-w-oss/drivers/bluetooth/hci_qca.c)。原厂 Android 的已有跟踪只保留了一次 115200 baud 配置。该条记录不能确定原厂进入运行态后的速率。[原厂采集](../../out/p5-p14-android.pao1bj5m/RESULTS.md)
+内核 `8533cb23` 在读取 ROM 版本后发送 `0xfc48`。串口发送结束后切换主机速率，再读取 ROM 版本核对 SoC 和 ROM 身份，随后才开始下载。NVM tag 17 使用当前传输速率。次序参照[小米 WCN7850 初始化](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/annibale-w-oss/drivers/bluetooth/hci_qca.c)。原厂 Android 的已有跟踪只保留了一次 115200 baud 配置。该条记录不能确定原厂进入运行态后的速率。原厂采集（本地 `out/p5-p14-android.pao1bj5m/RESULTS.md`）
 
 | 真机轮次 | 确认结果 |
 |---|---|
-| 首次切速 | 115200 和 3000000 baud 的 ROM 身份一致。控制器确认 275,208 字节补丁的最后一片，合计 1,133 片。板号查询超过 500 ms，首个 NVM 分片随后收到板号应答。驱动退出，蓝牙传输端返回 `ENXIO`。[记录](../../out/p5-baud-device.82qqobxr/RESULTS.md) |
-| EDL 子命令匹配 | 将板号等待延至 10 秒，并检查应答中的 EDL 子命令。迟到的板号回复被正确区分，NVM 应答仍超时。设备 shell 可响应，运行期间存在 bluetoothd 进程。[记录](../../out/p5-board-device.dqj29tkv/RESULTS.md) |
-| UART 接收诊断 | 超时前，软件缓冲区里有板号应答的前 8 字节，全帧应为 11 字节。首个 NVM 请求后才收到余下 3 字节。随后 NVM 应答又停在 5/8 字节。两次超时时的 TX、RX FIFO 状态均为 0。[诊断读数](../../out/p5-rxdiag-device.npv1sw3_/rxdiag.txt) |
+| 首次切速 | 115200 和 3000000 baud 的 ROM 身份一致。控制器确认 275,208 字节补丁的最后一片，合计 1,133 片。板号查询超过 500 ms，首个 NVM 分片随后收到板号应答。驱动退出，蓝牙传输端返回 `ENXIO`。记录（本地 `out/p5-baud-device.82qqobxr/RESULTS.md`） |
+| EDL 子命令匹配 | 将板号等待延至 10 秒，并检查应答中的 EDL 子命令。迟到的板号回复被正确区分，NVM 应答仍超时。设备 shell 可响应，运行期间存在 bluetoothd 进程。记录（本地 `out/p5-board-device.dqj29tkv/RESULTS.md`） |
+| UART 接收诊断 | 超时前，软件缓冲区里有板号应答的前 8 字节，全帧应为 11 字节。首个 NVM 请求后才收到余下 3 字节。随后 NVM 应答又停在 5/8 字节。两次超时时的 TX、RX FIFO 状态均为 0。诊断读数（本地 `out/p5-rxdiag-device.npv1sw3_/rxdiag.txt`） |
 
 这三轮均未进入持续音频验收。接下来的判据是先收到完整 NVM 和 Reset 应答，再核对控制器交接、实际耳机重连与低音量播放。
 
 ## 19. 运行速率和低速恢复对照
 
-一字节 RX packing 候选在宿主能独立交付 11 字节应答，但真机在最初 115200 baud 即发生 TX 超时，软件接收缓冲达到 4,096 字节。此候选未入库。恢复四字节 packing 后，独立打开 M/S 两组 RX FIFO 状态源，实机仍停在相同的板号与 NVM 应答位置。[单字节候选](../../out/p5-rxfix-device.i538m5xt/RESULTS.md) · [状态源对照](../../out/p5-rx-sources-device.a55p343p/RESULTS.md)
+一字节 RX packing 候选在宿主能独立交付 11 字节应答，但真机在最初 115200 baud 即发生 TX 超时，软件接收缓冲达到 4,096 字节。此候选未入库。恢复四字节 packing 后，独立打开 M/S 两组 RX FIFO 状态源，实机仍停在相同的板号与 NVM 应答位置。单字节候选（本地 `out/p5-rxfix-device.i538m5xt/RESULTS.md`） · 状态源对照（本地 `out/p5-rx-sources-device.a55p343p/RESULTS.md`）
 
-另一轮先在 115200 下完成整个补丁、40 个 NVM 分片与 Reset，再切至 3 Mbaud。HCI `Read Page Scan Activity` 返回的 11 字节应答只独立交付 9 字节，2 秒等待结束后仍缺末 2 字节。故障在固件复位后依然存在。此次实验未完成高速交接。[固件后切速记录](../../out/p5-runtime-device.67jjl4i5/bt-trace.txt)
+另一轮先在 115200 下完成整个补丁、40 个 NVM 分片与 Reset，再切至 3 Mbaud。HCI `Read Page Scan Activity` 返回的 11 字节应答只独立交付 9 字节，2 秒等待结束后仍缺末 2 字节。故障在固件复位后依然存在。此次实验未完成高速交接。固件后切速记录（本地 `out/p5-runtime-device.67jjl4i5/bt-trace.txt`）
 
-正常 115200 载荷在真机完成板号、补丁、NVM、Reset 和系统服务交接。查询记录为 `bt_ready=1`、`bt_piece=40`、接收 FIFO 溢出 0。高速音频、耳机重连和 HFP 均保留独立验收。[低速运行读数](../../out/p14-repaired-device.v5hczgf6/bt-status.json)
+正常 115200 载荷在真机完成板号、补丁、NVM、Reset 和系统服务交接。查询记录为 `bt_ready=1`、`bt_piece=40`、接收 FIFO 溢出 0。高速音频、耳机重连和 HFP 均保留独立验收。低速运行读数（本地 `out/p14-repaired-device.v5hczgf6/bt-status.json`）
 
 
 ## 20. 原厂 SE DMA 接收与缓冲映射
 
-原厂 Android 蓝牙开启时，QTI HAL 持有 `/dev/ttyHS0`。其设备属性 `xfer_mode` 返回七个字节 `SE_DMA\n`（末字节为换行）。`msm_geni_serial` 的这个属性直接读取驱动当前的传输模式。该轮没有采集实时线速。[原厂运行态结果](../../out/p5-stock-xfer.hqf5ya_t/RESULTS.md) · [设备属性实现][geni-source-1]
+原厂 Android 蓝牙开启时，QTI HAL 持有 `/dev/ttyHS0`。其设备属性 `xfer_mode` 返回七个字节 `SE_DMA\n`（末字节为换行）。`msm_geni_serial` 的这个属性直接读取驱动当前的传输模式。该轮没有采集实时线速。原厂运行态结果（本地 `out/p5-stock-xfer.hqf5ya_t/RESULTS.md`） · [设备属性实现][geni-source-1]
 
 - **缓冲归属。** SE14 的父设备为 QUPv3 wrapper 2。驱动用这个父设备分配 2048 字节 coherent RX 缓冲，并保存分配器返回的 DMA 地址。完成中断读取 `SE_DMA_RX_LEN_IN`，按实际字节数向 TTY 提交，随后重新提交接收缓冲。[设备选择与分配][geni-source-2] · [coherent 分配器][geni-source-3] · [完成长度][geni-source-4]
-- **运行时 IOMMU 组。** 原厂该次开机中，UART 子设备没有独立的 `iommu_group` 链接。父设备 QUP wrapper 2 属于组 2，`type` 读回 `unmanaged`。组成员列表只有 wrapper 这个平台设备。该组还报告三条保留区，类型依次为 `reserved`、`msi`、`reserved`。此次导出仅记录了类别和条数，未保存起止地址。[原厂 wrapper 与组记录](../../out/p5-stock-wrapper.hxk_361h/stock.json)
+- **运行时 IOMMU 组。** 原厂该次开机中，UART 子设备没有独立的 `iommu_group` 链接。父设备 QUP wrapper 2 属于组 2，`type` 读回 `unmanaged`。组成员列表只有 wrapper 这个平台设备。该组还报告三条保留区，类型依次为 `reserved`、`msi`、`reserved`。此次导出仅记录了类别和条数，未保存起止地址。原厂 wrapper 与组记录（本地 `out/p5-stock-wrapper.hxk_361h/stock.json`）
 - **配置的地址范围。** 运行设备树报告 `fastmap`，`iommus` 和 `qcom,iommu-geometry` 属性分别长 12、8 字节。本机留存的设备树给出了具体数值。`iommus=<0x7c 0x423 0>` 指向 apps SMMU，SID 为 `0x423`，IOVA 配置窗为 `[0x40000000, 0x50000000)`。OF 平台设备以 32 位 coherent DMA mask 初始化，再按总线范围收紧，实机最终 mask 仍缺读数。[设备树](data/annibale.dts.gz) · [OF 平台默认掩码][geni-source-5] · [总线限制][geni-source-6]
 - **时钟和帧尾。** 本板 BSP 的 UART 在 SE DMA 路径使用四字节 packing，stale 取 160 位时间。GCC 的 SE6 时钟表列有 48 MHz、300 MHz 父时钟、M/N=4/25。此前 HackiOS 切速轮用的正是这一项。原厂恢复 RX 时还设置 `RFR_OPEN` 和跳过帧错误、break 字符的标志。固件后切速时，切速完成事件先交付 4 字节；页扫描请求发出后补齐该事件，随后交付 9 字节页扫描应答。两个事件合计 16 字节，页扫描应答仍缺 2 字节。已有读数尚未确定尾字节停在 GENI 的哪个内部阶段。[BSP 启动 RX][geni-source-7] · [原厂时钟表][geni-source-8]
 - **HackiOS 接入条件。** 共享 apps SMMU 接口目前提供路由互斥锁。现有 IPA 实现按自己的 SID 安装 bypass 路由。SE14 还需要一个归属 QUP wrapper 2 的受限分配器，用它预留 IOVA、仅映射接收缓冲页，并在 DMA 停止且转换失效完成后回收。组类型与配置窗已核对。现有记录仍缺上下文 bank 的占用与归属、页表的管理者和 IOVA 分配状态。仅凭组内只有一个平台设备，无法确认 HackiOS 有权复用该页表。[apps SMMU 接口](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_apps_smmu_private.h) · [当前 IPA 映射方式](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_ipa_smmu.inc)
 - **TX 和 RX 的模式选择。** `geni_se_select_mode` 向 `SE_GENI_DMA_MODE_EN` 写入整台串行引擎的模式。原厂驱动以同一模式选择 TX 入口，IRQ 也用这个模式分别调用成对的 TX/RX 处理函数。下一步需核对硬件是否能同时使用 FIFO TX 和 DMA RX；原厂已实现的双向 SE DMA 则需要两个方向各自的受限缓冲和停止处理。[模式选择][geni-source-11] · [TX 入口][geni-source-12] · [中断分派][geni-source-13]
-- **宿主覆盖。** 独立模型使用一个 2048 字节缓冲，按完成长度交付 11／8 字节应答，遍历 0 至 2048 的所有长度、部分读取、越界长度、I/O 错误和停止时仍有数据的情况。消费完之前不能重用，停止超时不能释放。ASan/UBSan 检查成功，尚未接入真实 DMA 或验证蓝牙音频吞吐。[模型](../../out/platform-recovery.61EgCN7d/uart-se-dma-rx.h) · [宿主结果](../../out/platform-recovery.61EgCN7d/uart-se-dma-rx-test.log)
+- **宿主覆盖。** 独立模型使用一个 2048 字节缓冲，按完成长度交付 11／8 字节应答，遍历 0 至 2048 的所有长度、部分读取、越界长度、I/O 错误和停止时仍有数据的情况。消费完之前不能重用，停止超时不能释放。ASan/UBSan 检查成功，尚未接入真实 DMA 或验证蓝牙音频吞吐。模型（本地 `out/platform-recovery.61EgCN7d/uart-se-dma-rx.h`） · 宿主结果（本地 `out/platform-recovery.61EgCN7d/uart-se-dma-rx-test.log`）
 
 原厂 FIFO 停止处理遇到 cancel/abort 时会丢弃这次接收。若要验证取消操作是否能给出尾字节，应只在启动线程独占接收时先用 RFR 阻止新输入，留出在途字符时间，再记录取消完成、FIFO 的 LAST 标志与有效字节数。此前已有的软件前缀和随后同批到达的完整 H4 帧均须保留。没有 LAST、长度不符、额外数据覆盖或停止超时都应判此次实验失败。运行期还会同时收到 ACL、事件与睡眠指示，现有对照不能证明该办法可无损用于正常接收。[原厂停止流程][geni-source-9] · [FIFO 取消时丢弃数据][geni-source-10]
 
 ## 21. 初始化失败后的设备状态
 
-蓝牙驱动每次开机只创建一个启动线程。旧实现遇到线程创建失败时未标记启动结束，控制连接和设备打开各自会等满 40 秒才返回 `ENXIO`。ROM 已经失败时，连接虽然立即返回 `ENXIO`，却还会设置控制通道已连接的标志。修复后两类失败均立即通知调用方，仅在控制器就绪时记录连接成功。宿主通过生产入口并发发起 32 次启动，分别验证线程创建失败、ROM 失败和正常启动。[启动状态回归](../../hackios-xnu-kernel/tools/tests/test-bt-startup-state.py) · [修复前后对照](../../out/p6-recovery.lbebr3_g/RESULTS.md)
+蓝牙驱动每次开机只创建一个启动线程。旧实现遇到线程创建失败时未标记启动结束，控制连接和设备打开各自会等满 40 秒才返回 `ENXIO`。ROM 已经失败时，连接虽然立即返回 `ENXIO`，却还会设置控制通道已连接的标志。修复后两类失败均立即通知调用方，仅在控制器就绪时记录连接成功。宿主通过生产入口并发发起 32 次启动，分别验证线程创建失败、ROM 失败和正常启动。[启动状态回归](../../hackios-xnu-kernel/tools/tests/test-bt-startup-state.py) · 修复前后对照（本地 `out/p6-recovery.lbebr3_g/RESULTS.md`）
 
 在串口模型中，发送单元可能在取消和中止后仍处于活动状态。此时再次发 Reset 会覆盖正在执行的发送命令。现在驱动会检查前次停止结果，活动位清除后才允许下一次发送。首次配置和重试更换过采样设置之前也检查收发两侧是否已停止。这一条件在宿主复现，真机失败记录没有覆盖每次取消后的瞬时状态。[串口回归](../../hackios-xnu-kernel/tools/tests/test-bt-uart-fifo.py)
 
-原厂初始化重试会关闭蓝牙电源、关闭串口，再重新打开。K90 现有记录只覆盖 WLAN 启动前的 BT_EN 脉冲。成功轮在补丁加载前后都能读回相同的 SoC 和 ROM 版本，只是补丁版本不同。失败轮既没有版本应答，也没有 Reset 确认。Wi-Fi 已运行时的独立蓝牙电源操作和控制器状态仍待确定。[原厂代码与现场对照](../../out/p6-recovery.lbebr3_g/RESULTS.md)
+原厂初始化重试会关闭蓝牙电源、关闭串口，再重新打开。K90 现有记录只覆盖 WLAN 启动前的 BT_EN 脉冲。成功轮在补丁加载前后都能读回相同的 SoC 和 ROM 版本，只是补丁版本不同。失败轮既没有版本应答，也没有 Reset 确认。Wi-Fi 已运行时的独立蓝牙电源操作和控制器状态仍待确定。原厂代码与现场对照（本地 `out/p6-recovery.lbebr3_g/RESULTS.md`）
 
-115200 和 3 Mbaud 的切速入口也会检查收发单元已停，再写时钟和分频配置。缺少可用预设时在停串口前返回。若已提交时钟更新却未收到确认，驱动保留上次确认的配置值，实际频率仍需测量。控制器已回应而主机切速失败时，写入返回 `EIO`。40 组宿主用例覆盖这两档速率、16／32 倍采样、预设与直接编程时钟，以及停止和更新失败。原实现有 36 组失败，修复后 40 组成功。[切速对照](../../out/p6-baud-stop.3j82290_/RESULTS.md) · [ARM64 构建](../../out/p14-hid-delivery.5af7xo1w/bt-final-build.json)
+115200 和 3 Mbaud 的切速入口也会检查收发单元已停，再写时钟和分频配置。缺少可用预设时在停串口前返回。若已提交时钟更新却未收到确认，驱动保留上次确认的配置值，实际频率仍需测量。控制器已回应而主机切速失败时，写入返回 `EIO`。40 组宿主用例覆盖这两档速率、16／32 倍采样、预设与直接编程时钟，以及停止和更新失败。原实现有 36 组失败，修复后 40 组成功。切速对照（本地 `out/p6-baud-stop.3j82290_/RESULTS.md`） · ARM64 构建（本地 `out/p14-hid-delivery.5af7xo1w/bt-final-build.json`）
 
-原厂 packing 函数的宿主对照表明，8 位字符时单独把 RX 改为每字一个字符，TX 四字符和共享的 BYTE_GRAN 均保持原配置。原厂 console 使用相反的非对称配置，蓝牙使用 TX4/RX4 和 SE DMA。此前的单字符试验在 115200 baud 的 ROM 握手即失败，没有验证只在 3 Mbaud 使用该配置时的末字节交付。[配置对照](../../out/p5-offline-pack.3dzeqwuw/test.log)
+原厂 packing 函数的宿主对照表明，8 位字符时单独把 RX 改为每字一个字符，TX 四字符和共享的 BYTE_GRAN 均保持原配置。原厂 console 使用相反的非对称配置，蓝牙使用 TX4/RX4 和 SE DMA。此前的单字符试验在 115200 baud 的 ROM 握手即失败，没有验证只在 3 Mbaud 使用该配置时的末字节交付。配置对照（本地 `out/p5-offline-pack.3dzeqwuw/test.log`）
 
 ## 22. iOS 运行期间的切速应答
 
@@ -248,30 +248,30 @@ iOS 发送 `0xFC48` 后，旧驱动逐字节检查尚未被上层读取的数据
 
 WCN7850 的原厂驱动在切速命令发完后换主机时钟，随后恢复流控。宿主模型限制完成事件只能在新速率读取时，交接版停在旧速率。运行期入口现沿用下载入口的 5 ms 等待，切换成功后恢复流控并等待完整事件。该用例通过了 115200 → 3000000 baud 切换，还核对了反向切换和主机时钟设置失败时的返回值。[原厂切速实现](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/annibale-w-oss/drivers/bluetooth/hci_qca.c#L1463-L1530) · [K90 固件后切速记录](#19-运行速率和低速恢复对照)
 
-两次正常启动在 115200 baud 完成固件下载、HCI Reset 和系统交接。第一轮读回 `bt_ready=1`、`bt_ended=0`、`bt_piece=40`，RX 溢出为零。两轮分别记录到 74 和 68 条内容不同的 iOS 发包日志，其中未见 `0xFC48`。[两轮启动记录](../../out/bt-tsens-device.0c4pkbqx/RESULTS.md)
+两次正常启动在 115200 baud 完成固件下载、HCI Reset 和系统交接。第一轮读回 `bt_ready=1`、`bt_ended=0`、`bt_piece=40`，RX 溢出为零。两轮分别记录到 74 和 68 条内容不同的 iOS 发包日志，其中未见 `0xFC48`。两轮启动记录（本地 `out/bt-tsens-device.0c4pkbqx/RESULTS.md`）
 
 另用临时诊断内核在固件 Reset 后、系统接管前调用同一个运行期入口。这样可以直接核对芯片返回的帧。两轮使用同一启动卷和参数，分别以 115200 和 3000000 baud 为首次请求目标。
 
 | 请求 | K90 上的结果 |
 | --- | --- |
-| 保持 115200 baud | 当次收到完整的 7 字节 Command Complete，芯片返回状态 `0x01`。[同速读数](../../out/bt-tsens-device.0c4pkbqx/fc48/probe.json) |
-| 从 115200 切到 3000000 baud | 主机换速后等满 200 ms，只读到 4/7 字节。随后在 3 Mbaud 发出 Read Local Version，前一帧补齐为 `04 0e 04 01 48 fc 01`，下一帧收到 13/15 字节。芯片的切速命令状态和版本查询状态分别为 `0x01`、`0x00`。[高速读数](../../out/bt-tsens-device.0c4pkbqx/fc48-high/probe.json) |
+| 保持 115200 baud | 当次收到完整的 7 字节 Command Complete，芯片返回状态 `0x01`。同速读数（本地 `out/bt-tsens-device.0c4pkbqx/fc48/probe.json`） |
+| 从 115200 切到 3000000 baud | 主机换速后等满 200 ms，只读到 4/7 字节。随后在 3 Mbaud 发出 Read Local Version，前一帧补齐为 `04 0e 04 01 48 fc 01`，下一帧收到 13/15 字节。芯片的切速命令状态和版本查询状态分别为 `0x01`、`0x00`。高速读数（本地 `out/bt-tsens-device.0c4pkbqx/fc48-high/probe.json`） |
 
 ## 23. 3 Mbaud 的短应答和系统交接
 
-在同一探针中，只把 3 Mbaud 的接收格式从每个 FIFO 字四个字符改成一个字符。7 字节的切速应答在原来的 200 ms 期限内收齐，状态为 `0x01`。随后版本查询独立收齐 15 字节，状态为零。两次读取均无未完成帧。115200 baud 仍使用每字四个字符，发送方向在两种速率下都使用每字四个字符。[单字符接收对照](../../out/bt-tsens-device.0c4pkbqx/fc48-high-rx1/probe.json)
+在同一探针中，只把 3 Mbaud 的接收格式从每个 FIFO 字四个字符改成一个字符。7 字节的切速应答在原来的 200 ms 期限内收齐，状态为 `0x01`。随后版本查询独立收齐 15 字节，状态为零。两次读取均无未完成帧。115200 baud 仍使用每字四个字符，发送方向在两种速率下都使用每字四个字符。单字符接收对照（本地 `out/bt-tsens-device.0c4pkbqx/fc48-high-rx1/probe.json`）
 
-去掉探针后，正常内核通过现有启动参数 `bt_baud=3000000` 在 ROM 阶段换速。K90 在高速读回 ROM 身份，收齐 1,133 个补丁分片与 40 个 NVM 分片的结束应答，完成 HCI Reset 并向 `bluetoothd` 交接。运行期间读到 `bt_ready=1`，接收溢出为零，Wi-Fi 的 IPv4 和默认路由正常。耳机配对、重连和持续音频仍待验收。[上机记录](../../out/bt-tsens-device.0c4pkbqx/RESULTS.md) · [高速运行读数](../../out/bt-tsens-device.0c4pkbqx/rx1-bringup/health.json)
+去掉探针后，正常内核通过现有启动参数 `bt_baud=3000000` 在 ROM 阶段换速。K90 在高速读回 ROM 身份，收齐 1,133 个补丁分片与 40 个 NVM 分片的结束应答，完成 HCI Reset 并向 `bluetoothd` 交接。运行期间读到 `bt_ready=1`，接收溢出为零，Wi-Fi 的 IPv4 和默认路由正常。耳机配对、重连和持续音频仍待验收。上机记录（本地 `out/bt-tsens-device.0c4pkbqx/RESULTS.md`） · 高速运行读数（本地 `out/bt-tsens-device.0c4pkbqx/rx1-bringup/health.json`）
 
-相同高速启动参数的另一次开机在首次 115200 baud 的 ROM 查询阶段失败。16 倍和 32 倍过采样在发送前、接收缓冲首次无空间和发送超时时均读到 `cts=0`，超时处的软件缓冲占用分别为 4,093 和 4,096 字节。该轮未执行切速，随后仍能进入设置并滚动。CTS 为何在复位后保持此状态仍待定位。[本轮记录](../../out/bt-tsens-device.0c4pkbqx/RESULTS.md) · [同轮设置滚动](2026-12-01-rca-p22-interactive-thermal.md#11-设置列表滚动时的温度与帧间隔)
+相同高速启动参数的另一次开机在首次 115200 baud 的 ROM 查询阶段失败。16 倍和 32 倍过采样在发送前、接收缓冲首次无空间和发送超时时均读到 `cts=0`，超时处的软件缓冲占用分别为 4,093 和 4,096 字节。该轮未执行切速，随后仍能进入设置并滚动。CTS 为何在复位后保持此状态仍待定位。本轮记录（本地 `out/bt-tsens-device.0c4pkbqx/RESULTS.md`） · [同轮设置滚动](2026-12-01-rca-p22-interactive-thermal.md#11-设置列表滚动时的温度与帧间隔)
 
-12 月 6 日在后摄候选载荷和回退到上一日常载荷时各观察到一次同类故障，两份内核相同。两次均在打开相机前查询 ROM 版本失败。16 倍和 32 倍采样下，发送前、接收缓冲首次无空间、发送超时三个采样点均为 `cts=0`。两次启动均未进入固件下载。复位后 CTS 的边沿和完整厂商事件仍待观测。[候选启动记录](../../out/g28-focus-daily/device/bt-startup-summary.json) · [回退启动记录](../../out/g28-focus-daily/device/baseline-restore/bt-startup-summary.json)
+12 月 6 日在后摄候选载荷和回退到上一日常载荷时各观察到一次同类故障，两份内核相同。两次均在打开相机前查询 ROM 版本失败。16 倍和 32 倍采样下，发送前、接收缓冲首次无空间、发送超时三个采样点均为 `cts=0`。两次启动均未进入固件下载。复位后 CTS 的边沿和完整厂商事件仍待观测。候选启动记录（本地 `out/g28-focus-daily/device/bt-startup-summary.json`） · 回退启动记录（本地 `out/g28-focus-daily/device/baseline-restore/bt-startup-summary.json`）
 
-此前一次成功启动后，设备端按 32 位无符号整数读回串口速率 3,000,000 baud，RX 溢出计数为零。蓝牙设置的其他设备列表显示了附近的一台设备。[速率与溢出读数](../../out/bt-tsens-device.0c4pkbqx/final-held/uart-report.txt)
+此前一次成功启动后，设备端按 32 位无符号整数读回串口速率 3,000,000 baud，RX 溢出计数为零。蓝牙设置的其他设备列表显示了附近的一台设备。速率与溢出读数（本地 `out/bt-tsens-device.0c4pkbqx/final-held/uart-report.txt`）
 
-12 月 6 日对照一次正常启动和一次失败启动，两次供电配置与 BT_EN 拉高后的状态读数相同。成功轮在首个 ROM 查询前 CTS 为 1，接收缓冲为空。失败轮此时 CTS 为 0，已有 185 字节。两轮 S6 时钟进入配置前分别为关闭与开启，随后都配到 7.3728 MHz。[成功启动](../../out/eng27-origin-results/clean/device/bluetooth-startup.log) · [失败启动](../../out/eng27-origin-results/clean/restore/bluetooth-startup.log)
+12 月 6 日对照一次正常启动和一次失败启动，两次供电配置与 BT_EN 拉高后的状态读数相同。成功轮在首个 ROM 查询前 CTS 为 1，接收缓冲为空。失败轮此时 CTS 为 0，已有 185 字节。两轮 S6 时钟进入配置前分别为关闭与开启，随后都配到 7.3728 MHz。成功启动（本地 `out/eng27-origin-results/clean/device/bluetooth-startup.log`） · 失败启动（本地 `out/eng27-origin-results/clean/restore/bluetooth-startup.log`）
 
-后摄帧时钟实拍及该轮恢复日常内核时又出现相同的 ROM 查询失败。随后完成测光对照，再次恢复同一日常载荷，蓝牙已就绪。启动失败的触发原因待查。[帧时钟测试后](../../out/g28-csid-timing/device/restore/final-health.json) · [测光测试后](../../out/g28-meter-work/after/restore/final-health.json)
+后摄帧时钟实拍及该轮恢复日常内核时又出现相同的 ROM 查询失败。随后完成测光对照，再次恢复同一日常载荷，蓝牙已就绪。启动失败的触发原因待查。帧时钟测试后（本地 `out/g28-csid-timing/device/restore/final-health.json`） · 测光测试后（本地 `out/g28-meter-work/after/restore/final-health.json`）
 
 ## 24. 固件分片与地址回读
 
@@ -333,7 +333,7 @@ BlueTool 超时后仍回复 `result=0`。原版程序在 `0x100400854` 读取 `r
 - 停止两个 GENI 收发单元，切回 GPIO。BT_EN 低、高电平对应的 PMIC 配置均读回一致。清空 RX FIFO 中的 47 个字和软件缓冲，再以相同的 115200 baud、16 倍采样启动，读到 `cts=1 buffered=0`、SoC `0x40170200`、ROM `0x200`、补丁 `0x43fb`。
 - 46 秒时 `bt_ready=1`、`bt_ended=0`、`bt_piece=40`，UART 溢出为零。原版服务报告 `managerState:5`。129 秒时 `bluetoothd` 仍为 PID 47，Wi-Fi 已取得 IPv4 和默认路由。
 
-[小米公开驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/f66f8c8bcbe38044fab61d44ea7f7c224f82b3ea/drivers/bluetooth/hci_qca.c#L1961-L1975)在失败时关闭蓝牙电源、重开串口，再重新初始化。[UniXNU 的板级实现](https://github.com/UniXNU/UniXNU-sheng/blob/bdf1634c1dd5a153/package/BluetoothProbe.cpp#L367-L401)在复位期间将引脚设为 GPIO，BT_EN 保持低电平 100 ms，拉高 60 ms 后切换串口。K90 原厂 Android 使用 QTI HAL 和 `/dev/btpower`，见[原厂采集](../../out/p5-p14-android.pao1bj5m/RESULTS.md)。公开驱动的时序只作参考。
+[小米公开驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/f66f8c8bcbe38044fab61d44ea7f7c224f82b3ea/drivers/bluetooth/hci_qca.c#L1961-L1975)在失败时关闭蓝牙电源、重开串口，再重新初始化。[UniXNU 的板级实现](https://github.com/UniXNU/UniXNU-sheng/blob/bdf1634c1dd5a153/package/BluetoothProbe.cpp#L367-L401)在复位期间将引脚设为 GPIO，BT_EN 保持低电平 100 ms，拉高 60 ms 后切换串口。K90 原厂 Android 使用 QTI HAL 和 `/dev/btpower`，见原厂采集（本地 `out/p5-p14-android.pao1bj5m/RESULTS.md`）。公开驱动的时序只作参考。
 
 K90 在全局复位和 MHI 复位后、WLAN 固件开始装载前同步查询蓝牙 ROM。首次失败才独立复位 BT_EN，最多复位两次，采样倍率依次为 16、16、32。若停止失败、读回不符或 FIFO 仍有数据，结束初始化。补丁下载仍由独立线程执行。PCIe 调查结束时的备用入口只允许串口重配，不能切换在线 WLAN 的电源或复位脚。
 

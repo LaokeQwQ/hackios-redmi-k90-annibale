@@ -94,34 +94,34 @@ trio3 的 `run/s005.log` 中，backboardd 报告 `discrete prox service … top 
 
 ## 12. 12 月 5 日的原厂样本与 HackiOS registry 对照
 
-原厂 Android 锁屏期间，SensorService 的两次快照均记录到 LSM6DSV 加速度和陀螺仪事件。加速度缓存 50 个样本，事件间隔中位数 102.537 ms。陀螺仪缓存 10 个样本，间隔中位数 205.074 ms。两个接近传感器句柄均未被订阅。[原厂读数](../../out/p5-p14-android.pao1bj5m/RESULTS.md)
+原厂 Android 锁屏期间，SensorService 的两次快照均记录到 LSM6DSV 加速度和陀螺仪事件。加速度缓存 50 个样本，事件间隔中位数 102.537 ms。陀螺仪缓存 10 个样本，间隔中位数 205.074 ms。两个接近传感器句柄均未被订阅。原厂读数（本地 `out/p5-p14-android.pao1bj5m/RESULTS.md`）
 
-HackiOS 本次 `/private/var` 挂载在 `/dev/disk1s2`。Data 卷上的 `parsed_file_list.csv` 共 253,877 字节、4,745 行。按原厂文件长度 19,529 字节分割后，13 个块各自与原厂 365 行文件逐字节一致。原厂完整文件的 SHA-256 为 `7995a9925eabcc3d156b9ae87d458569201b782eec736407b0792f91224d66a9`。[Data 卷对照](../../out/p5-board-device.dqj29tkv/persist-csv.json)
+HackiOS 本次 `/private/var` 挂载在 `/dev/disk1s2`。Data 卷上的 `parsed_file_list.csv` 共 253,877 字节、4,745 行。按原厂文件长度 19,529 字节分割后，13 个块各自与原厂 365 行文件逐字节一致。原厂完整文件的 SHA-256 为 `7995a9925eabcc3d156b9ae87d458569201b782eec736407b0792f91224d66a9`。Data 卷对照（本地 `out/p5-board-device.dqj29tkv/persist-csv.json`）
 
-SSC 读取配置时，能同时辨认打开序号及组名的 140 条记录，全部与原厂清单循环顺序相符。短测快照已经进入第 5 遍。同期 `ambient_light`、`proximity`、`registry` 和 `accel` 均返回空 SUID。需要在同一输入下观察加载结束后的 SUID，才能判定重复读取对样本交付的影响。[读取顺序](../../out/p14-registry-audit.aQap5pvA/registry-order.json)
+SSC 读取配置时，能同时辨认打开序号及组名的 140 条记录，全部与原厂清单循环顺序相符。短测快照已经进入第 5 遍。同期 `ambient_light`、`proximity`、`registry` 和 `accel` 均返回空 SUID。需要在同一输入下观察加载结束后的 SUID，才能判定重复读取对样本交付的影响。读取顺序（本地 `out/p14-registry-audit.aQap5pvA/registry-order.json`）
 
 内核 `55e49efb` 只接收当前 SNS_CLIENT 端点的事件，接近数据还需匹配本次订阅的 SUID。开启 `sensors_accel_diag=1` 后，特权读取工具可以查看当前服务接受的三轴读数、样本序号及 AP 接收时间。服务离线或替换后，首次新样本到来前返回 `EAGAIN`。宿主已验证错端点、错 SUID、服务切换和权限条件，ARM64 整核链接成功。[读取工具](../../hackios-xnu-kernel/tools/ssc-accel-snapshot.c)
 
 ## 13. 重复清单的隔离对照与正常启动复验
 
-A/B 使用同一诊断内核、同一份 ramdisk，在同一 Data 卷读取两份隔离样本。两个启动参数只差文件选择。驱动在打开时分别报告加载 253,877 和 19,529 字节；两个有效对照均从成功打开样本开始计入。早先放在临时目录的一组在重启后没有打开文件，未纳入对照。[对照摘要](../../out/p14-ab-persistent.d8lmqnpk/arms.json)
+A/B 使用同一诊断内核、同一份 ramdisk，在同一 Data 卷读取两份隔离样本。两个启动参数只差文件选择。驱动在打开时分别报告加载 253,877 和 19,529 字节；两个有效对照均从成功打开样本开始计入。早先放在临时目录的一组在重启后没有打开文件，未纳入对照。对照摘要（本地 `out/p14-ab-persistent.d8lmqnpk/arms.json`）
 
 | 启动输入 | 45 秒窗口 | 140 秒窗口 | 300 秒窗口 |
 |---|---:|---:|---:|
 | A：13 份重复清单 | 0/12 | 0/12 | 0/12 |
 | B：单份原厂清单 | 12/12 | 12/12 | 12/12 |
 
-单元格按不同序号的三轴样本数计。B 还收到了 `registry`、`accel`、`ambient_light` 和 `proximity` 的非空 SUID。重复清单导致本机在所测五分钟内拿不到加速度样本。[A 组末次读取](../../out/p14-persistent-1.zfypsqwb/sample-300.txt) · [B 组末次读取](../../out/p14-persistent-2.7212rolf/sample-300.txt)
+单元格按不同序号的三轴样本数计。B 还收到了 `registry`、`accel`、`ambient_light` 和 `proximity` 的非空 SUID。重复清单导致本机在所测五分钟内拿不到加速度样本。A 组末次读取（本地 `out/p14-persistent-1.zfypsqwb/sample-300.txt`） · B 组末次读取（本地 `out/p14-persistent-2.7212rolf/sample-300.txt`）
 
-在 B 组运行期间核对正式文件仍由 13 个原厂块组成，再以同卷原子交换恢复为单份。原文件保存在同目录 `parsed_file_list.csv.p14-restore-1205`，保留原 inode、权限与内容。随后使用原始诊断内核重新启动，按正式路径读到 19,529 字节，取得 12 个不同序号的样本。ALS 和接近都收到状态为 3 的事件，静置读数分别为 0 lux 和远离。姿态映射、光照和遮挡变化、原生应用消费仍待验证。[正式路径读数](../../out/p14-repaired-device.v5hczgf6/samples.txt) · [服务状态](../../out/p14-repaired-device.v5hczgf6/summary-signals.json)
+在 B 组运行期间核对正式文件仍由 13 个原厂块组成，再以同卷原子交换恢复为单份。原文件保存在同目录 `parsed_file_list.csv.p14-restore-1205`，保留原 inode、权限与内容。随后使用原始诊断内核重新启动，按正式路径读到 19,529 字节，取得 12 个不同序号的样本。ALS 和接近都收到状态为 3 的事件，静置读数分别为 0 lux 和远离。姿态映射、光照和遮挡变化、原生应用消费仍待验证。正式路径读数（本地 `out/p14-repaired-device.v5hczgf6/samples.txt`） · 服务状态（本地 `out/p14-repaired-device.v5hczgf6/summary-signals.json`）
 
-在修复后的普通启动中，另用只读客户端尝试枚举加速度服务。该进程读取两个 mobile 用户偏好域均未观察到 `IMULocationID`，服务列表返回不可用，监听事件前就以状态 3 退出。此结果尚不能判定原版 CoreMotion 的服务匹配或 type 13 事件交付。12 个真实样本来自同一未知姿态，轴向与符号仍需要已标记姿态的对照。[客户端读数](../../out/p14-motion-device.xwtcw4xg/motion.log)
+在修复后的普通启动中，另用只读客户端尝试枚举加速度服务。该进程读取两个 mobile 用户偏好域均未观察到 `IMULocationID`，服务列表返回不可用，监听事件前就以状态 3 退出。此结果尚不能判定原版 CoreMotion 的服务匹配或 type 13 事件交付。12 个真实样本来自同一未知姿态，轴向与符号仍需要已标记姿态的对照。客户端读数（本地 `out/p14-motion-device.xwtcw4xg/motion.log`）
 
 ## 14. 陀螺仪订阅与静置读数
 
 内核 `b60e2560` 在启用 `sensors_gyro_diag=1` 后查询 `gyro` 的 SUID，收到有效标识后请求 5 Hz 三轴数据。快照通过 `ANNIBALE_SENSORS_GET_GYRO_V1` 提供 SSC 坐标系的角速度（mrad/s）、样本序号、SSC 状态和 AP 接收时间。服务撤销或更换后须取得新样本才能读出。加速度诊断保留原 ioctl 编号及结构布局。两类流共用原有 APSS 投递设置，休眠功耗和非唤醒投递仍待验证。[驱动实现](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_sensors_ssc.inc)
 
-真机使用修复后的正式 Data 清单。`gyro` 首轮标识列表为空，后续更新有一个标识，并收到物理配置和带状态的事件。在手机静置时运行 `ssc-motion-snapshot --gyro 12`，读到 12 个不同序号（81–129），状态均为 3，三轴读数在 −1 至 1 mrad/s 之间。同次启动的加速度回归也读到 12 个不同序号（143–179）。这些读数验证了查找、订阅、解析和读取链路，转动时的轴向、比例和 CoreMotion 交付仍待验收。[陀螺仪读数](../../out/p14-gyro-device.buhd6nr0/gyro.txt) · [加速度读数](../../out/p14-gyro-device.buhd6nr0/accel.txt)
+真机使用修复后的正式 Data 清单。`gyro` 首轮标识列表为空，后续更新有一个标识，并收到物理配置和带状态的事件。在手机静置时运行 `ssc-motion-snapshot --gyro 12`，读到 12 个不同序号（81–129），状态均为 3，三轴读数在 −1 至 1 mrad/s 之间。同次启动的加速度回归也读到 12 个不同序号（143–179）。这些读数验证了查找、订阅、解析和读取链路，转动时的轴向、比例和 CoreMotion 交付仍待验收。陀螺仪读数（本地 `out/p14-gyro-device.buhd6nr0/gyro.txt`） · 加速度读数（本地 `out/p14-gyro-device.buhd6nr0/accel.txt`）
 
 ## 15. SSC 查询和订阅的发送恢复
 
@@ -129,50 +129,50 @@ ADSP 尚未提供足够的 GLINK 接收空间时，QRTR 发送可返回 `EAGAIN`
 
 驱动按传感器分别记录待发送的查询与配置，只在传输已接受请求或返回永久错误时结束该项。未发布数据包的临时错误留到下一次传感器线程轮询处理。SNS_CLIENT 重新上线时，即使节点和端口相同，也重新开始查询。上一次服务会话的发送结果不得清除本次待办。[发送与恢复实现](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_sensors_ssc.inc)
 
-宿主回归覆盖缺少接收空间后的单项重试、分配失败后恢复配置、端口复用期间的发送结果和永久错误停止重发。实际 QMI 应答与宿主模拟的本地发送结果分别判读。完整宿主检查 246 项成功，0 项跳过，ARM64 内核链接成功。[失败断言](../../out/p14-ssc-retry.MAzku7uD/old-assert.log) · [定向回归](../../out/p14-ssc-retry.MAzku7uD/after.log) · [完整复跑](../../out/p14-ssc-retry.MAzku7uD/host-full.log)
+宿主回归覆盖缺少接收空间后的单项重试、分配失败后恢复配置、端口复用期间的发送结果和永久错误停止重发。实际 QMI 应答与宿主模拟的本地发送结果分别判读。完整宿主检查 246 项成功，0 项跳过，ARM64 内核链接成功。失败断言（本地 `out/p14-ssc-retry.MAzku7uD/old-assert.log`） · 定向回归（本地 `out/p14-ssc-retry.MAzku7uD/after.log`） · 完整复跑（本地 `out/p14-ssc-retry.MAzku7uD/host-full.log`）
 
-K90 真机沿用上一轮正式 Data 清单、启动参数和 ramdisk，载荷只替换内核。陀螺仪和加速度计均收到非空 SUID 与流配置，静置读取分别得到 12 个不同序号（155–178 和 205–242）。Wi-Fi 默认路由和 115200 蓝牙交接正常。本轮覆盖正常启动，GLINK 临时发送失败的恢复在宿主验证。[真机记录](../../out/p14-ssc-retry-device._ijo28ep/RESULTS.md)
+K90 真机沿用上一轮正式 Data 清单、启动参数和 ramdisk，载荷只替换内核。陀螺仪和加速度计均收到非空 SUID 与流配置，静置读取分别得到 12 个不同序号（155–178 和 205–242）。Wi-Fi 默认路由和 115200 蓝牙交接正常。本轮覆盖正常启动，GLINK 临时发送失败的恢复在宿主验证。真机记录（本地 `out/p14-ssc-retry-device._ijo28ep/RESULTS.md`）
 
 ## 16. 光感与接近传感器的首次事件
 
-旧版 input26 在传感器尚无样本时就派发了远离事件。上轮真机的第 14 份启动快照已有 `near=0`，到第 25 份才看到 SSC 首次报告远离和 0 lux。原有接口共用一个时间戳，使用方无法区分哪个通道已采样。[修复前的事件顺序](../../out/p14-ssc-retry-device._ijo28ep/ambient-proximity-order.json)
+旧版 input26 在传感器尚无样本时就派发了远离事件。上轮真机的第 14 份启动快照已有 `near=0`，到第 25 份才看到 SSC 首次报告远离和 0 lux。原有接口共用一个时间戳，使用方无法区分哪个通道已采样。修复前的事件顺序（本地 `out/p14-ssc-retry-device._ijo28ep/ambient-proximity-order.json`）
 
 内核新增只读快照，为前置环境光和接近读数分别记录 AP 接收时间。SSC 服务撤销或更换时，使来自该服务的读数失效。接近事件收到有效的零 ADC 原始值时也会覆盖旧值。input26 在启动时注册接近服务，收到各通道自己的首份样本后才派发相应事件。客户端通过 `copyEvent` 查询时也使用对应通道的值和时间。旧内核继续沿用原读取接口。[内核接口](../../hackios-xnu-kernel/xnu/files/bsd/sys/annibale_sensors.h) · [输入服务](../../hackios-xnu-userland/userland/src/services/input26_service.c)
 
-K90 真机上，接近服务先收到检测模式 1。第 19 份快照首次记录 SSC 报告 0 lux 和远离，二者状态均为 3。第 20 份记录 input26 注册光感服务并派发这两项读数。只读快照也取得两个独立的非零接收时间和接近原始值 0。该轮覆盖开机静置时的首次派发。光照变化、遮挡与移开后的响应，以及系统客户端接收到的具体读数仍待验收。[真机事件顺序](../../out/p14-env-device.ryfzyaf_/chronology.json) · [传感器快照](../../out/p14-env-device.ryfzyaf_/env-snapshot.txt)
+K90 真机上，接近服务先收到检测模式 1。第 19 份快照首次记录 SSC 报告 0 lux 和远离，二者状态均为 3。第 20 份记录 input26 注册光感服务并派发这两项读数。只读快照也取得两个独立的非零接收时间和接近原始值 0。该轮覆盖开机静置时的首次派发。光照变化、遮挡与移开后的响应，以及系统客户端接收到的具体读数仍待验收。真机事件顺序（本地 `out/p14-env-device.ryfzyaf_/chronology.json`） · 传感器快照（本地 `out/p14-env-device.ryfzyaf_/env-snapshot.txt`）
 
-宿主回归覆盖通道独立更新、有效零值、SSC 重启、相同读数重新出现、类型匹配和旧内核读取。247 项成功，0 项跳过。ARM64 内核链接成功，启动用 ramdisk 的文件内容仅更新 input26。[宿主结果](../../out/p14-env.E0OsWIRT/host-full.log) · [内核构建](../../out/p14-env.E0OsWIRT/build-verification.json) · [ramdisk 核对](../../out/input26-ramdisk.7i6y2kcy/verified-i6kesjoz/verification.json)
+宿主回归覆盖通道独立更新、有效零值、SSC 重启、相同读数重新出现、类型匹配和旧内核读取。247 项成功，0 项跳过。ARM64 内核链接成功，启动用 ramdisk 的文件内容仅更新 input26。宿主结果（本地 `out/p14-env.E0OsWIRT/host-full.log`） · 内核构建（本地 `out/p14-env.E0OsWIRT/build-verification.json`） · ramdisk 核对（本地 `out/input26-ramdisk.7i6y2kcy/verified-i6kesjoz/verification.json`）
 
 ## 17. LSM6DSV 安装方向与静置读数
 
-原厂 ODM 的 `lsm6dsv_0_platform.orient` 与 persist 中同名组一致，依次为 `-x,-y,+z`。两处 `placement` 的 12 个数也一致，前三个为 0.1，其余全为 0。这些值不足以给出可逆的三轴旋转矩阵。[原厂 ODM 配置](../../out/fw-sensors/android-1129/odm-etc-sensors/config/sm8750_lsm6dsv_0.json) · [配置和数值复核](../../out/p14-public-motion.C98avEGp/units-and-orientation.json)
+原厂 ODM 的 `lsm6dsv_0_platform.orient` 与 persist 中同名组一致，依次为 `-x,-y,+z`。两处 `placement` 的 12 个数也一致，前三个为 0.1，其余全为 0。这些值不足以给出可逆的三轴旋转矩阵。原厂 ODM 配置（本地 `out/fw-sensors/android-1129/odm-etc-sensors/config/sm8750_lsm6dsv_0.json`） · 配置和数值复核（本地 `out/p14-public-motion.C98avEGp/units-and-orientation.json`）
 
 | 数据来源 | 对照方式 | X、Y、Z（m/s²） | 向量模长（m/s²） |
 |---|---|---|---:|
 | 原厂 Android | 两次服务缓存的首末值，原记录精度 0.01 | −0.11、8.20、5.38 | 9.8080 |
 | HackiOS | 陀螺仪验证轮中 12 份加速度样本的均值 | −0.0993、8.1981、5.3908 | 9.8122 |
 
-两个向量相差约 0.09°。仅对 HackiOS 这组结果再次应用 `-x,-y,+z`，与原厂向量的夹角会增至 113.4°。两次开机缺少共同的物理姿态标签。在姿态相同的前提下，这组数据支持 SSC 数值已经给出与原厂一致的 Y、Z 分量。X 接近零，无法据此校验 X 轴的正负和增益。[原厂缓存](../../out/p5-p14-android.pao1bj5m/observations.json) · [HackiOS 三轴记录](../../out/p14-gyro-device.buhd6nr0/accel.txt)
+两个向量相差约 0.09°。仅对 HackiOS 这组结果再次应用 `-x,-y,+z`，与原厂向量的夹角会增至 113.4°。两次开机缺少共同的物理姿态标签。在姿态相同的前提下，这组数据支持 SSC 数值已经给出与原厂一致的 Y、Z 分量。X 接近零，无法据此校验 X 轴的正负和增益。原厂缓存（本地 `out/p5-p14-android.pao1bj5m/observations.json`） · HackiOS 三轴记录（本地 `out/p14-gyro-device.buhd6nr0/accel.txt`）
 
 iPhone 竖直且屏幕面向持机人时，设备正 X 向右、正 Y 向顶部、正 Z 朝屏幕外。公开 API 的加速度单位为 g，角速度为 rad/s，正转遵循右手定则。本轮 HackiOS 的静止加速度模长约为 1.0006 g。[Apple 设备坐标图](https://developer.apple.com/documentation/coremotion/cmmotionmanager)
 
 Android 文档给出屏幕朝上平放时约 +9.81 m/s² 的 Z 值。Apple 的历史 `UIAcceleration` 示例在相同放法下约为 −1 g。本机的原生 HID type 13 到 CoreMotion 的转换仍需用带姿态标签的读数验证。[Apple 平放示例](https://developer.apple.com/documentation/uikit/uiacceleration) · [Android 加速度计](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
 
-加速度需将手机的六个面分别朝上，记录每次静止的主轴、符号与模长。陀螺仪这 12 个静止样本各分量介于 −1 至 1 mrad/s，只能核对近零输出。三轴正转方向和角速度尺度需记录已知方向与转角的运动。[陀螺仪样本](../../out/p14-gyro-device.buhd6nr0/gyro.txt)
+加速度需将手机的六个面分别朝上，记录每次静止的主轴、符号与模长。陀螺仪这 12 个静止样本各分量介于 −1 至 1 mrad/s，只能核对近零输出。三轴正转方向和角速度尺度需记录已知方向与转角的运动。陀螺仪样本（本地 `out/p14-gyro-device.buhd6nr0/gyro.txt`）
 
-普通前台测试应用使用公开的 `CMMotionManager` 订阅加速度和陀螺仪，记录可用状态、回调数量、时间和三轴读数。已通过 iPhoneOS SDK 编译和采样统计的宿主检查。当前主机无有效的 iOS 开发签名身份，也未发现可用的 K90 开发设备连接，尚无该应用的真机回调记录。[应用源码](../../out/p14-public-motion.C98avEGp/MotionCheck.m) · [构建与安装条件](../../out/p14-public-motion.C98avEGp/verification.json)
+普通前台测试应用使用公开的 `CMMotionManager` 订阅加速度和陀螺仪，记录可用状态、回调数量、时间和三轴读数。已通过 iPhoneOS SDK 编译和采样统计的宿主检查。当前主机无有效的 iOS 开发签名身份，也未发现可用的 K90 开发设备连接，尚无该应用的真机回调记录。应用源码（本地 `out/p14-public-motion.C98avEGp/MotionCheck.m`） · 构建与安装条件（本地 `out/p14-public-motion.C98avEGp/verification.json`）
 
 ## 18. HID 环境光事件的照度单位
 
-23G90 的 AppleSPUALSColorDriver 将 lux 写入浮点字段 `0xc000b`，字段 `0xc000a` 用于另一项派生量。input26 原先对 lux 左移 16 位，写入了后一个字段。在 macOS 的 IOKit 中用 123 lux 构造事件，旧代码的整数 level 为 123，浮点照度为 0，另一字段则为 8,060,928。上轮 K90 首次采样为 0 lux，无法用它检出该差异。[原生驱动字段](2026-11-30-ro-sensor-kernel-services.md) · [旧实现读回](../../out/p14-hid-delivery.5af7xo1w/als-result.json)
+23G90 的 AppleSPUALSColorDriver 将 lux 写入浮点字段 `0xc000b`，字段 `0xc000a` 用于另一项派生量。input26 原先对 lux 左移 16 位，写入了后一个字段。在 macOS 的 IOKit 中用 123 lux 构造事件，旧代码的整数 level 为 123，浮点照度为 0，另一字段则为 8,060,928。上轮 K90 首次采样为 0 lux，无法用它检出该差异。[原生驱动字段](2026-11-30-ro-sensor-kernel-services.md) · 旧实现读回（本地 `out/p14-hid-delivery.5af7xo1w/als-result.json`）
 
-派发和客户端查询共用同一个构造函数。现在该函数将 lux 直接传给 `IOHIDEventSetFloatValue` 的照度字段。宿主使用实际 IOKit 事件读回 0、1、123 和 100,000 lux，同时核对整数 level、两个原始通道、采样时间和相邻字段。三个 input26 检查均成功，iPhoneOS arm64e 链接成功。K90 在明暗变化时的 CoreBrightness 读数与显示响应仍待测量。[字段回归](../../hackios-xnu-userland/tools/tests/test-input26-als-fields.py) · [测试结果](../../out/p14-hid-delivery.5af7xo1w/als-after.log)
+派发和客户端查询共用同一个构造函数。现在该函数将 lux 直接传给 `IOHIDEventSetFloatValue` 的照度字段。宿主使用实际 IOKit 事件读回 0、1、123 和 100,000 lux，同时核对整数 level、两个原始通道、采样时间和相邻字段。三个 input26 检查均成功，iPhoneOS arm64e 链接成功。K90 在明暗变化时的 CoreBrightness 读数与显示响应仍待测量。[字段回归](../../hackios-xnu-userland/tools/tests/test-input26-als-fields.py) · 测试结果（本地 `out/p14-hid-delivery.5af7xo1w/als-after.log`）
 
 ## 19. 运动传感器的采样时间
 
 SSC 在运动事件内携带时间戳，旧接口只记录主处理器接收样本的时刻。同一 QMI 消息中可以有多个事件，它们在传感器上的采样时间可能不同。诊断工具现在支持 `--timing`，同时输出原始 SSC ticks 和 AP 接收时间。缺失 SSC 时间戳时该列留空，有效值为零时输出 0。加速度与陀螺仪各自保留最近样本，原有接口和权限继续适用。[接口与读取工具](../../hackios-xnu-kernel/tools/ssc-accel-snapshot.c)
 
-宿主测试覆盖一条 QMI 消息内的多份样本、服务重启、权限和旧格式。三次 K90 开机的留存日志含有效的三轴数据，均未保存可还原 SSC 时间戳的运动事件内容。Android 服务缓存有事件间隔，缺少对应的 SSC 时间。两种时钟的换算与实测采样率仍待采集。[宿主回归](../../out/p14-hid-delivery.5af7xo1w/ssc-final.log) · [历史现场核对](../../out/p14-motion-timing.bXC3H4Jt/historical-data.json)
+宿主测试覆盖一条 QMI 消息内的多份样本、服务重启、权限和旧格式。三次 K90 开机的留存日志含有效的三轴数据，均未保存可还原 SSC 时间戳的运动事件内容。Android 服务缓存有事件间隔，缺少对应的 SSC 时间。两种时钟的换算与实测采样率仍待采集。宿主回归（本地 `out/p14-hid-delivery.5af7xo1w/ssc-final.log`） · 历史现场核对（本地 `out/p14-motion-timing.bXC3H4Jt/historical-data.json`）
 
 ## 20. S31 与接近服务启动超时的根因和修复
 
@@ -184,4 +184,4 @@ SSC 在运动事件内携带时间戳，旧接口只记录主处理器接收样�
 
 用户态 `707e95f` 将 HID 回调改为独立的 `QOS_CLASS_USER_INTERACTIVE` 串行队列，传感器轮询与 ALS 注册移至独立串行队列，并改用信号量在收到 `DeviceOpenedByEventSystem` 时立即唤醒 `make_service_ext`。新增宿主回归在修复前复现 `hid_qos=21` 与 512,255 µs 阻塞，修复后降为 `hid_qos=33` 与 40 µs，54 项用户态宿主测试全部通过。[HID 队列回归](../../hackios-xnu-userland/tools/tests/test-input26-hid-queue.py)
 
-K90 单变量验证仅替换日常 ramdisk 中的 `/bin/input26-service`。全轮 29 份快照记录 0 次 `10004003` 超时、0 次 `not top placement`，首个 `backboardd[38]` 接受顶部接近服务，`DeviceOpenedByEventSystem` 在 `ALS service registered` 之前完成。随后执行唤醒、打开设置和返回桌面，`SpringBoard`、`backboardd`、`input26-service`、`bluetoothd`、`cameracaptured` PID 均保持不变，Wi-Fi、3 Mbaud 蓝牙（0 溢出）与 GPU 正常。S31 按原场景归档，P14 仍保留运动轴向、CoreMotion 消费与光照遮挡变化验收。[真机健康检查](../../out/p14-s31-hid-queue/daily/final-health.json)
+K90 单变量验证仅替换日常 ramdisk 中的 `/bin/input26-service`。全轮 29 份快照记录 0 次 `10004003` 超时、0 次 `not top placement`，首个 `backboardd[38]` 接受顶部接近服务，`DeviceOpenedByEventSystem` 在 `ALS service registered` 之前完成。随后执行唤醒、打开设置和返回桌面，`SpringBoard`、`backboardd`、`input26-service`、`bluetoothd`、`cameracaptured` PID 均保持不变，Wi-Fi、3 Mbaud 蓝牙（0 溢出）与 GPU 正常。S31 按原场景归档，P14 仍保留运动轴向、CoreMotion 消费与光照遮挡变化验收。真机健康检查（本地 `out/p14-s31-hid-queue/daily/final-health.json`）

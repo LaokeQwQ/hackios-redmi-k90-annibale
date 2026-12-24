@@ -108,4 +108,4 @@ s2d 用户确认 Safari 新建标签页整屏闪烁、长按菜单收起黑块�
 
 旧日志对同一秒内的首次地址不足和回收后的再次失败共用限流计数。首次拒绝已写日志时，最终重试的最长连续区间可能缺失。驱动现在独立限制两种日志频率。最终返回 `NO_RANGE` 时仍持有客户端锁，记录本次所需的完整连续区间（含 4 KiB 防护页）、最长空闲段和最后一次扫描遇到的待完成 fence。宿主在 4 KiB 和 16 KiB 系统页配置下均检查了基于 4 KiB GPU 页的长度。[BO 检查](../../hackios-xnu-kernel/tools/tests/test-adreno8-bo.py) · [回收检查](../../hackios-xnu-kernel/tools/tests/test-annibale-gpu-lifetime.py)
 
-在普通负载的 K90 上，一个 Metal 客户端分配 40 MiB，GPU 从距缓冲末端 4 KiB 处写入 64 个整数，CPU 回读全部正确。该客户端释放缓冲后，第二个独立客户端完成 8 个渲染场景，3,072 个像素均符合预期。该轮分配成功，未获得原高占用场景下的最终拒绝记录。[缓冲写入与回读](../../out/g33-final-reclaim.zzTkGt9A/device/forty.log) · [后续客户端](../../out/g33-final-reclaim.zzTkGt9A/device/other-client.log)
+在普通负载的 K90 上，一个 Metal 客户端分配 40 MiB，GPU 从距缓冲末端 4 KiB 处写入 64 个整数，CPU 回读全部正确。该客户端释放缓冲后，第二个独立客户端完成 8 个渲染场景，3,072 个像素均符合预期。该轮分配成功，未获得原高占用场景下的最终拒绝记录。缓冲写入与回读（本地 `out/g33-final-reclaim.zzTkGt9A/device/forty.log`） · 后续客户端（本地 `out/g33-final-reclaim.zzTkGt9A/device/other-client.log`）

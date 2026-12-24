@@ -77,7 +77,17 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             sources = {f"userland/src/inject/{name}": fixture(
                 checkout / "hackios-xnu-userland/userland/src/inject" / name, name.encode())
                 for name in ("inject_app.c", "inject_app_network.inc")}
-            for rel in BR.package_root.INPUT_SOURCES:
+            runtime = {key: fixture(packed / "root" / rel.lstrip("/"), key.encode())
+                       for key, rel in BR.package_root.RUNTIME_FILES.items()
+                       if key not in ("input26_sha256", "annsh_sha256")}
+            driver = checkout / "hackios-xnu-kernel"
+            for rel in BR.package_root.METAL_SOURCES:
+                sources[rel] = fixture(driver / rel, b'#include "common.inc"\n')
+            for name, body in (("common.inc", b'#include "row.inc"\n'), ("row.inc", b"row alignment")):
+                rel = f"tools/userland-driver/{name}"
+                sources[rel] = fixture(driver / rel, body)
+            for rel in (*BR.package_root.INPUT_SOURCES, *BR.package_root.AUDIO_INPUTS,
+                        BR.package_root.BLUETOOL_INPUT, "userland/src/apps/orientd.c"):
                 sources[rel] = fixture(checkout / "hackios-xnu-userland" / rel, rel.encode())
             annsh_src = "userland/src/apps/annsh.c"
             sources[annsh_src] = fixture(checkout / "hackios-xnu-userland" / annsh_src, b"command mailbox source")
@@ -88,6 +98,9 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             def record():
                 manifest.write_text(json.dumps({
                     "root_sha256": BR.digest(image),
+                    "audio_enabled": True,
+                    "bluetooth_enabled": True,
+                    **{key: BR.digest(path) for key, path in runtime.items()},
                     "app_dylib_sha256": BR.digest(app),
                     "input26_sha256": BR.digest(input26),
                     "annsh_sha256": BR.digest(annsh),
@@ -111,7 +124,7 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             image.write_bytes(b"current packed image fixture")
             record()
             BR.verify_app_pack(packed, checkout)
-            for path in (app, config, image, package, video, checks, input26, annsh, *sources.values()):
+            for path in (app, config, image, package, video, checks, input26, annsh, *runtime.values(), *sources.values()):
                 with self.subTest(path=path.name):
                     original = path.read_bytes()
                     path.write_bytes(b"stale input")
@@ -124,6 +137,9 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
                 ("null", "invalid app pack manifest"),
                 (json.dumps({**valid, "openh264_archive_sha256": "a" * 64}), "experimental OpenH264 pack"),
                 (json.dumps({**valid, "sources": []}), "invalid app pack manifest"),
+                (json.dumps({**valid, "audio_enabled": None}), "runtime selection"),
+                (json.dumps({**valid, "bluetooth_enabled": False}), "conflicts with bluetool_sha256"),
+                (json.dumps({**valid, "driver_bundle_sha256": None}), "invalid SHA-256 for driver_bundle_sha256"),
                 (json.dumps({**valid, "root_sha256": 123}), "invalid SHA-256 for root_sha256"),
                 (json.dumps({**valid, "sources": {}}), "invalid SHA-256 for userland/src/inject/inject_app.c"),
             ):
@@ -131,6 +147,10 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
                     manifest.write_text(broken)
                     with self.assertRaisesRegex(SystemExit, message):
                         BR.verify_app_pack(packed, checkout)
+            disabled = {**valid, "audio_enabled": False, "audio_sha256": None,
+                        "bluetooth_enabled": False, "bluetool_sha256": None}
+            manifest.write_text(json.dumps(disabled))
+            BR.verify_app_pack(packed, checkout)
             manifest.unlink()
             with self.assertRaisesRegex(SystemExit, "unreadable pack manifest"):
                 BR.verify_app_pack(packed, checkout)

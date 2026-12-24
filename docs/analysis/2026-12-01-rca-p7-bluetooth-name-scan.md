@@ -44,7 +44,7 @@ codesign -f -s - out/name-check/name-status
 
 ## 5. 12 月 5 日的本机保存端点
 
-P14 原始 Data 基线启动后，设备 shell 可响应。完整的 `/var/run` 目录清单里没有 `lockdown.sock`，进程清单里也没有 `lockdownd`。设置保存名称仍缺少本机服务端点。该轮只读取目录和进程，广播名持久化和两类扫描入口仍待实测。[同次开机记录](../../out/p14-original-device.w10irquv/RESULTS.md)
+P14 原始 Data 基线启动后，设备 shell 可响应。完整的 `/var/run` 目录清单里没有 `lockdown.sock`，进程清单里也没有 `lockdownd`。设置保存名称仍缺少本机服务端点。该轮只读取目录和进程，广播名持久化和两类扫描入口仍待实测。同次开机记录（本地 `out/p14-original-device.w10irquv/RESULTS.md`）
 
 ## 6. 12 月 13 日的改名反馈与上游对照
 

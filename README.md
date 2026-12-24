@@ -10,11 +10,11 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[v0.3.5-preview.5 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.5)**　[测试结果与限制](docs/progress/2026-12-21-offline-host-fixes.md)　[更新日志](CHANGELOG.md)
+**[v0.3.5-preview.6 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)**　[53 条上游 Issue 逐项核对](docs/progress/2026-12-24-issue-coverage.md)　[更新日志](CHANGELOG.md)
 
-本次提供源码补丁、校验文件和离线回归结果。电池适配器读数只报告本轮实测 VBUS/IBUS，蓝牙启动时序和 UART FIFO 回归已在 Windows 与 WSL ASan/UBSan 通过，AirDrop 在缺少 AWDL 时不再误报可用。B 槽 M3E 候选已完成 753 项 APFS 回读和 AVB 验证，仍保留 v0.3.4 内核二进制，未上传设备镜像，也未在 K90 上验证本轮改动。详见 [M3E 黑屏修复记录](docs/progress/2026-12-22-m3e-black-screen-permissions.md) 和 [B 槽候选记录](docs/progress/2026-12-22-b-candidate.md)。
+本次同步 K90 内核与用户态，补齐屏幕时间的七项原生通知并加强电池与储存统计服务检查，修正 1440 宽视频帧被 16 MiB 上限拒绝的问题，修正蓝牙休眠与收发队列交接、扬声器设备延迟上线、触控模式下发、Wi-Fi 驱动补丁和菜单切回澎湃时的过渡。离线检查覆盖了部分故障路径，不能据此认定截图、蜂窝驻网、相机录制或蓝牙长播已在手机上恢复。
 
-当前开发分支还包含基带 PAS_AUTH_WAITQ 重试、蓝牙 H4 会话清理与下载停滞超时，以及从 loader 切回 Android 时的短暂 HyperOS 过渡画面。`tools/release/build-all.sh` 的正式构建默认启用 Screen Time、PowerLog 和 USBHost 事件；直接运行 `package.py` 仍可用环境变量关闭这些试验项。以上改动已通过离线主机测试，尚未刷入设备。
+本版只发布源码和验证记录，**不含刷机包**。[旧 M3E 候选](docs/progress/2026-12-22-b-candidate.md)沿用 v0.3.4 内核，不能拿来验证新驱动。[构建指南](docs/development.md)新增内核来源、启动卷和本机候选校验；只换引导器或权限的旧镜像会被拒绝。
 
 > [!WARNING]
 >
@@ -28,14 +28,14 @@
 | --- | --- | --- |
 | 性能与温控 | 调频受限时减少无效唤醒，缩小双线性缩放的重绘范围 | 同亮度、同网络下的帧率、耗电与温升 |
 | 电池与亮屏 | 电量计健康度、循环次数、累计放电和亮屏请求时长可在悬浮窗查看；适配器功率只使用 PMIC 实测 VBUS/IBUS | 原生电池健康页面、按应用耗电和屏幕使用时间入口；PD/MI-PPS 协商 |
-| 蓝牙音频 | H4 会话清理、下载停滞超时和波特率切换日志通过主机检查 | HCI 固件交接、耳机类型、左右耳与充电盒电量、A2DP/LE Audio/LDAC、真耳机播放与通话 |
+| 蓝牙音频 | 离线检查覆盖 H4 会话清理、收发背压、休眠唤醒与中断交接 | HCI 固件交接、耳机类型、左右耳与充电盒电量、A2DP/LE Audio/LDAC、真耳机播放与通话 |
 | Windows 传输 | 改进开发工具的中文路径、分块读写和失败保护 | 资源管理器及 iTunes 原生识别仍缺 USB 设备栈 |
 | USB 音频与 CarPlay | UAC1 播放队列、采样率转换和部分离线契约测试 | 实际 USB 主机控制器/DMA、iTunes、CarPlay、系统音频路由、Type-C 耳机和小尾巴 |
 | 文件分享 | 修复分享服务缓存分类，优化 APFS 大文件克隆 | 从「文件」分享 IPA 给 TrollStore 后无响应仍待原场景复测 |
 | 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态；启动卷根目录权限校验已加入打包流程 | B 槽 M3E 候选仍需真机验证；相机、视频模式及 Wi-Fi 首次加入重连 |
-| 蜂窝网络与热点 | 基带 PAS_AUTH_WAITQ 重试和 GNSS 上游更新已合入，离线契约测试通过 | SIM 连续驻网、无限搜索、移动数据和热点均待真机复测 |
+| 蜂窝网络与热点 | 同步基带等待唤醒与 GNSS 更新，等待超时不得重放请求 | SIM 连续驻网、无限搜索、移动数据和热点均待真机复测 |
 | 天气与系统统计 | 确定性天气 fixture 可验证主机缓存和 UI 渲染；电量计与亮屏统计有宿主测试 | 真实 WeatherKit 授权、桌面天气、屏幕时间入口、原生电池健康与按应用耗电 |
-| 系统功能与音频输入 | 音频插件保留系统播放和麦克风接口 | 截图、Apple 登录、Siri、麦克风、StandBy、视频模式和地图授权弹窗仍待真机复测 |
+| 系统功能与音频输入 | 扬声器打开或写入失败后可在下次启动时重新打开，保留麦克风接口 | 截图、Apple 登录、Siri、麦克风、StandBy、视频模式和地图授权弹窗仍待真机复测 |
 | 耳机与生物识别 | 暂无可宣称的 K90 原生适配 | 小米/Redmi 耳机弹窗与盒/左右耳电量、LDAC/LE Audio、Touch ID；2D 相机识别不等同 Face ID，均未实现 |
 
 当前主机验证只覆盖源码契约和状态机，不代表这些系统功能已在手机上工作。USB xHCI/UAC1 路由代码已有离线测试，但板级 DWC3 角色切换与控制器 lease 尚未接通；PD/MI-PPS 协商也没有 charger trace 支持。
@@ -64,12 +64,12 @@
 本仓固定引用本分支的[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel/tree/main)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland/tree/main)。TrollStore 子模块沿用原版本。使用 Git 获取这三个子模块，GitHub 自动生成的源码压缩包不含子模块内容。
 
 ```sh
-git clone --branch v0.3.5-preview.4 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
+git clone --branch v0.3.5-preview.6 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
 cd hackios-redmi-k90-annibale
 git submodule status
 ```
 
-仅做离线复测可从[本版记录](docs/progress/2026-12-21-offline-host-fixes.md)挑选测试。使用原有克隆的开发者请先保存本地改动，并核对两个子模块的远端地址是否已切换到本分支。
+仅做离线复测可从[本版逐项记录](docs/progress/2026-12-24-issue-coverage.md)挑选测试。使用原有克隆的开发者请先保存本地改动，并核对两个子模块的远端地址是否已切换到本分支。
 
 请先搜索[本分支 Issues](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/issues)，再选择[故障反馈、功能建议或文档勘误](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/issues/new/choose)。上游同类问题可附原链接，两个仓库的编号互相独立。
 

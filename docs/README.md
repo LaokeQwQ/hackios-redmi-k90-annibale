@@ -4,6 +4,9 @@
 
 ## 1. 当前进展、任务与决策
 
+- [上游 Issue 全量核查（2026-12-24）](progress/2026-12-24-issue-coverage.md)：53 条反馈的实现范围、关联测试、未完成场景和实时复查命令。
+- [运行时修订（2026-12-22，历史）](progress/2026-12-22-runtime-fixes.md)：当轮蓝牙、引导切换与服务构建配置；后续以逐项核查记录为准。
+
 - [更新日志与升级说明](../CHANGELOG.md)：按版本查看改动、下载发布包，按已安装的版本选择升级步骤。
 - [2026-12-22 B 槽候选与天气夹具](progress/2026-12-22-b-candidate.md)：本地 M3E 候选的容器、APFS/AVB 回读和天气夹具边界；设备镜像不上传。
 - [M3E 黑屏修复与 B 槽候选](progress/2026-12-22-m3e-black-screen-permissions.md)：启动卷权限根因、loader 复建和当前内核载荷边界。
@@ -87,6 +90,8 @@
 ## 5. 图形、显示与性能
 
 - [内核帧缓冲性能悬浮窗（2026-12-19）](analysis/2026-12-19-framebuffer-performance-overlay.md)：面板锁存 FPS 口径、方向链路、合成开销和真机验收。
+- [刷新时钟对齐与滚动功率（2026-12-22）](analysis/2026-12-22-display-clock-and-scroll-power.md)：QuartzCore 显示时钟、零拷贝扫描输出、面板与 Wi-Fi 芯片休眠、GPU 帧间断电、大核停用，以及与原厂 Android 的电量计对照。
+- [息屏待机功耗与芯片级睡眠（2026-12-23）](analysis/2026-12-23-soc-sleep-standby.md)：晶振与内存在普通空闲中停下的条件、各模块的阻止原因与修复、唤醒引脚、蓝牙带内睡眠，以及与原厂的电池供电对照。
 - [P23 第二阶段研究计划（2026-12-14，待评审）](plan/2026-12-14-p23-power-and-frame-pacing.md)：同机息屏与亮屏静置功耗、后摄附近温升、两页主屏横滑的帧间隔和跟手延迟。
 - [A830 GPU 启动参考](analysis/2026-10-24-a830-command-startup.md)。
 - [IOMobileFramebuffer 的 selector 名字与 iOS 26.6 完整表](analysis/2026-10-28-iomfb-selector-names.md)。

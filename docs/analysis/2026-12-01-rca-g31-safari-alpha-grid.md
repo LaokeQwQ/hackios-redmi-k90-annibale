@@ -122,7 +122,7 @@ netn3 的 `run/cmd-6.log` 至 `cmd-11.log` 中，重启前后的 WebKit.Networki
 
 ## 13. 12 月 5 日的八标签概览
 
-八标签概览转场录到 104 个连续 RGB 交换帧（5010～5113），覆盖 1.833 秒。转场前后另取 10 张 1156×2510 原始 BGRA 截图，逐张检查全图，Alpha 均为 255。概览稳定后的五次采样中，两张受控卡片各自 52,650 个指定像素均为 BGRA(235,235,235,255)。[交换与抽样窗口](../../out/g31-overview.JvdIMgKj/measurement.json) · [全图 Alpha 统计](../../out/g31-overview.JvdIMgKj/alpha.json)
+八标签概览转场录到 104 个连续 RGB 交换帧（5010～5113），覆盖 1.833 秒。转场前后另取 10 张 1156×2510 原始 BGRA 截图，逐张检查全图，Alpha 均为 255。概览稳定后的五次采样中，两张受控卡片各自 52,650 个指定像素均为 BGRA(235,235,235,255)。交换与抽样窗口（本地 `out/g31-overview.JvdIMgKj/measurement.json`） · 全图 Alpha 统计（本地 `out/g31-overview.JvdIMgKj/alpha.json`）
 
 该轮没有触发历史格栅。BGRA 截图按宿主采样起止时间记录，部分邻近的 RGB 交换帧仍有像素差，无法为每张截图指定唯一交换编号。运行中的 WebKit GPU 进程也没有启用登记绘制参数的环境选项。历史异常仍缺同次绘制记录和实屏合成结果。
 

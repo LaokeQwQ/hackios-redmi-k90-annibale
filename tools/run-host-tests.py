@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the host tests of hackios-xnu-kernel and hackios-xnu-userland without a device.
+"""Run the host tests of top-level tools, hackios-xnu-kernel and hackios-xnu-userland without a device.
 
 Each test runs as its own process from its repository root. fastboot and adb on PATH are
 replaced by stubs that fail and record the call, and ANDROID_SERIAL is cleared: a test
@@ -26,6 +26,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import runpy
 import time
 from pathlib import Path
 
@@ -58,22 +59,39 @@ exit 1
 """
 
 
+# Non-host CLI probes or tests whose external fixtures/anchors live outside host CI.
+TOP_EXCLUDED = {
+    "test-background-urlsession.py",
+    "test-device-boot-once.py",
+    "test-metal-texture-lifetime.py",
+    "test-package-weatherd-urlsession.py",
+    "test-video-combined-nir.py",
+    "test_backlight_window.py",
+}
+
+
 def discover():
     tests = []
     for repo, patterns in (
-        (ROOT, ["tools/tests/test-batch-clean.py"]),
+        (ROOT, ["tools/tests/test-*.py", "tools/k90auto/tests/test[-_]*.py",
+                "tools/release/test-*.py", "tools/test-*.py"]),
         (KERNEL, ["tools/tests/test[-_]*.py", "xnuloader/test_*.py", "tools/tests/guard-test.sh",
                   "tools/tests/guard-volume-test.sh", "tools/qmi-test/run.sh", "tools/wpa-test/run.sh"]),
         (USERLAND, ["tools/tests/test-*.py", "userland/test_*.py", "tools/apfs/test_wfs_random.py", "tools/apfs/test_annfs.py",
                     "tools/apfs/run-tests.sh", "tools/mesa/tests/test-*.py"]),
     ):
         for pattern in patterns:
-            tests += [(repo, path) for path in sorted(repo.glob(pattern))]
+            for path in sorted(repo.glob(pattern)):
+                if repo is ROOT and path.name in TOP_EXCLUDED:
+                    continue
+                tests.append((repo, path))
     return tests
 
 
 def run(repo, path, scratch, env):
     command = ["bash", str(path)] if path.suffix == ".sh" else [sys.executable, str(path)]
+    if path.name == "test-package-bluetooth.py" and not (USERLAND / "ios26/rootfs/usr/sbin/bluetoothd").is_file():
+        return SKIP, "missing ios26/rootfs/usr/sbin/bluetoothd", 0.0
     missing = []
     for variable, flag in INPUTS.get(path.name, []):
         if os.environ.get(variable):
@@ -103,9 +121,23 @@ def run(repo, path, scratch, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("filters", nargs="*", metavar="SUBSTRING")
+    parser.add_argument("--issue-matrix", action="store_true",
+                        help="run every exact host test cited by the issue document; skipped tests are incomplete")
     args = parser.parse_args()
-    tests = [(repo, path) for repo, path in discover()
-             if not args.filters or any(f in str(path.relative_to(ROOT)) for f in args.filters)]
+    results = {}
+    if args.issue_matrix:
+        if args.filters:
+            parser.error("a full issue review does not allow substring filters")
+        inventory = runpy.run_path(str(ROOT / "tools/issue-coverage.py"))
+        try:
+            tests, cases = inventory["select_tests"](discover())
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    else:
+        tests = [(repo, path) for repo, path in discover()
+                 if not args.filters or any(f in str(path.relative_to(ROOT)) for f in args.filters)]
+        if not tests:
+            parser.error("no matching host tests")
     counts = {"PASS": 0, "SKIP": 0, "FAIL": 0}
     failed = []
     with tempfile.TemporaryDirectory(prefix="ht-") as directory:
@@ -115,7 +147,7 @@ def main():
         for tool in ("fastboot", "adb"):
             (stubs / tool).write_text(DEVICE_STUB)
             (stubs / tool).chmod(0o755)
-        env = {key: value for key, value in os.environ.items() if key != "ANDROID_SERIAL"}
+        env = {key: value for key, value in os.environ.items() if key not in ("ANDROID_SERIAL", "ADB_SERVER_SOCKET")}
         env.update(PATH=f"{stubs}:{os.environ.get('PATH', '')}", PYTHONDONTWRITEBYTECODE="1")
         for repo, path in tests:
             name = str(path.relative_to(ROOT))
@@ -124,6 +156,7 @@ def main():
                 status, output, elapsed = run(repo, path, Path(case_dir), case_env)
             verdict = "PASS" if status == 0 else "SKIP" if status == SKIP else "FAIL"
             counts[verdict] += 1
+            results[path] = verdict
             detail = next((line for line in output.splitlines() if line.startswith(("SKIP", "missing"))),
                           "") if verdict == "SKIP" else ""
             print(f"{verdict} {elapsed:6.1f}s {name}" + (f"  ({detail})" if detail else ""), flush=True)
@@ -134,6 +167,12 @@ def main():
     for name in failed:
         print(f"FAIL {name}")
     cleanup = subprocess.run([sys.executable, ROOT / "tools/check-batch-clean.py", scratch])
+    if args.issue_matrix:
+        print("Referenced host evidence only; NO-TEST needs manual review. No device verdict.")
+        for label, numbers in inventory["dispositions"](cases, results).items():
+            print(f"{label} ({len(numbers)}):", " ".join(f"#{n}" for n in numbers))
+        if counts["SKIP"] and not failed and not cleanup.returncode:
+            return 2
     return 1 if failed or cleanup.returncode else 0
 
 

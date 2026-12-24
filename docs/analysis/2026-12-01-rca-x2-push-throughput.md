@@ -56,4 +56,4 @@ g18r1 的 run/commands.jsonl 记录设备执行 untar，主机 push-tree 输出�
 
 用户态 `707e95f` 在 `annsh.c` 中加入 2 秒活跃突发窗口，执行命令后按 5 ms 轮询 `kern.annibale.cmd`，空闲 2 秒后恢复 250 ms；[rsh.py](../../tools/k90auto/rsh.py) 改为自适应退避（`pull` 首轮 110 ms、其余命令 30 ms 起步）。35 项 `test-push-tree.py` 与 3 项 `annsh` 宿主测试全部通过。
 
-K90 单变量实测同一 209,715,200 字节（14 片）归档传输与 SHA-256 流式校验：`push` 6.712 s（31.24 MB/s），`pull` 由 7.230 s 降至 4.636 s（缩短 35.9%），`untar` 1.795 s，`F_FULLFSYNC` 3.021 ms，有效吞吐升至 15.606～15.849 MB/s，SHA-256 匹配。由于当前 `xnuloader` 仅工作在 USB 2.0 高速且单收件箱串行经 `oem log` 同步，仅原始 `push` 阶段已接近 31.2 MB/s 链路物理上限；要在端到端含落盘条件下跨过 30 MB/s，需升级到 USB 3.0 超高速链路（或 `S8` 原生 USB 模式）并消除全量日志回传同步。[突发轮询实测](../../out/x2-burst/daily/x2-burst-summary.json)
+K90 单变量实测同一 209,715,200 字节（14 片）归档传输与 SHA-256 流式校验：`push` 6.712 s（31.24 MB/s），`pull` 由 7.230 s 降至 4.636 s（缩短 35.9%），`untar` 1.795 s，`F_FULLFSYNC` 3.021 ms，有效吞吐升至 15.606～15.849 MB/s，SHA-256 匹配。由于当前 `xnuloader` 仅工作在 USB 2.0 高速且单收件箱串行经 `oem log` 同步，仅原始 `push` 阶段已接近 31.2 MB/s 链路物理上限；要在端到端含落盘条件下跨过 30 MB/s，需升级到 USB 3.0 超高速链路（或 `S8` 原生 USB 模式）并消除全量日志回传同步。突发轮询实测（本地 `out/x2-burst/daily/x2-burst-summary.json`）

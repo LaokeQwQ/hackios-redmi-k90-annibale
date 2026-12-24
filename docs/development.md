@@ -135,11 +135,11 @@ python3 hackios-xnu-kernel/xnuloader/mkstandalone.py --no-lz4 \
   --boot-image hackios-xnu-userland/userland/flashboot.apfs \
   -o hackios-xnu-kernel/out/standalone-payload.bin
 
-# 3. 用参考 loader 镜像封装 boot-a-ios.img
+# 3. 用参考 loader 镜像封装 boot-ios-candidate.img
 python3 hackios-xnu-kernel/tools/reseal-loader-img.py \
   hackios-xnu-kernel/out/handoff-loader-v19.img \
   hackios-xnu-kernel/out/standalone-payload.bin \
-  -o hackios-xnu-kernel/out/boot-a-ios.img
+  -o hackios-xnu-kernel/out/boot-ios-candidate.img
 ```
 
 开机菜单 `Loader` 一行和 `getvar version-bootloader` 显示的版本来自 `build.sh` 的 `LOADER_VERSION`。未设置时取 `BUILD_ID`（未给出时为 `xnuloader/` 最近一次提交）的前 12 位，`xnuloader/` 与该提交不一致（含未跟踪文件）时加 `-dirty`，取不到提交时为 `unknown`。设置 `LOADER_VERSION=<版本>` 可以覆盖，取值为 1～31 个 `[0-9A-Za-z._+-]` 字符、以字母或数字开头，不合法时 `build.sh` 在编译前退出。发版时由第 10 节的 `RELEASE_VERSION` 传入。
@@ -147,6 +147,21 @@ python3 hackios-xnu-kernel/tools/reseal-loader-img.py \
 手机菜单的 iOS 版本来自目标系统卷的 `System/Library/CoreServices/SystemVersion.plist`。默认输入是内核仓库的 `out/ipsw/v57/26/os.dmg`。合成系统盘在运行 `build-all.sh loader` 前将 `IOS_SYSTEM_IMAGE` 设为所用 `system26.apfs` 的绝对路径。独立构建手机 loader 也支持该变量。菜单只在设备上的 `darwin` 分区与构建时读取的 APFS 块匹配时显示版本和构建号，其他情况显示 `iOS (version unknown)`。
 
 `reseal-loader-img.py` 原样保留参考镜像里的 BootShim、UEFI、设备树和 ramdisk，只替换载荷。输出补到 96 MiB 的 `boot` 分区大小，末尾带镜像自己的 AVB 页脚（`prebuilt/avb/avbtool.py`），原因见[引导目标切换 SOP §4](plan/device-boot-target-sop.md#4-常见问题与注意事项均为实测) 第 7 条。
+
+### 8.1 社区分支的 B 槽 M3E 离线验收
+
+以下只核验本机文件，不写入手机。在约定 A 为 HyperOS、B 为本机开发目标时，切勿根据旧文件名猜分区。先按上文准备完整的 Git 工作树、原始输入和工具链。在构建机设置正确的 `XNU26_SRC`、`LOADER_IMAGE`，以 `tools/release/build-all.sh kernel userland mesa package` 重建内核、用户态和启动卷，勿沿用旧的链接产物。脚本在编译前检查补丁来源，成功后记录结果。单独复核内核时执行 `python3 tools/release/kernel_provenance.py check`。直接调用 `build-release.py` 时，`--kernel` 也必须与同一构建记录匹配。更换修订后若存在额外补丁或已删除的覆盖文件，请另用全新 XNU 构建树，保留原有输入供对照。
+
+标准 loader 与本机 M3E 变体不同。上一节的标准构建不能仅改版本号充当 M3E。以下步骤只适用于另有当前版本 M3E 构建、已知可启动的本机旧镜像和完整本机构建记录的开发者。用同一源码修订生成的 M3E EFI、独立载荷和候选文件，设置为实际绝对路径后执行：
+
+```sh
+python3 tools/release/verify-b-candidate.py "$CANDIDATE" \
+  --baseline "$PREVIOUS_BOOT" --loader "$M3E_EFI" \
+  --standalone "$STANDALONE" --src "$XNU26_SRC"
+```
+
+检查包括内核与启动卷是否都已更新、载荷与封装内容是否一致、EFI 构建标记、APFS 中的组件及服务配置、外层镜像和 AVB 校验。任何一项不符先停止；不能把旧卷、旧内核或标准 loader 的通过记录当作本次结果。通过也不能证明手机当前启动了它，更不等于真机功能验收。镜像、设备参数和结果明细只留在本机。
+
 
 ## 9. 部署与真机调试
 
@@ -183,7 +198,7 @@ cp -R "$W"/hackios-xnu-kernel/out/{fw-wifi,fw-bt,fw-iris,fw-camera,handoff-loade
 python3 tools/release/build-release.py vX.Y.Z \
   --kernel hackios-xnu-kernel/out/xnu12377-local.bin \
   --loader-image hackios-xnu-kernel/out/handoff-loader-limit.img \
-  --expect-boot hackios-xnu-kernel/out/boot-a-ios.img
+  --expect-boot hackios-xnu-kernel/out/boot-ios-candidate.img
 ```
 
 `build-release.py` 依次做下面几件事，任一项不满足就停止。

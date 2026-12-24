@@ -54,7 +54,7 @@ python3 tools/k90auto/frame-split.py docs/progress/evidence/k90auto/kernel-NAME-
 | `BOOT_IMAGE` | `hackios-xnu-userland/userland/flashboot.apfs` | 启动卷，大小上限 64 MiB（工作区相对路径） |
 | `MEMSIZE`、`IDENTITY` | 直接运行 `make-payload.py` 时必填 | 分别指定窗口请求上限和设备身份，也可用 `--memsize`、`--identity` |
 
-`cycle.py` 新建载荷时默认用 `MEMSIZE=340000000 IDENTITY=v57`，并将 `CPU_ARGS` 设为 `cpus=4 bootcpu=7 small_cores_after=0`。可通过 `MEMSIZE` 指定对照轮的请求上限，`--reuse` 沿用来源载荷。loader 在缺少 memsize 时按 6 GiB 请求，缺少 identity 时使用 iPhone X（d22）身份，曾导致 UIKit 进程弹出 Misconfigured Device。[批 4 记录](../../docs/progress/2026-11-25-batch4-identity.md)
+`cycle.py` 新建载荷时默认用 `MEMSIZE=340000000 IDENTITY=v57`，并将 `CPU_ARGS` 设为 `cpumask=0x3f bootcpu=5 small_cores_after=0`（从中核启动，4 个中核加 2 个大核）。可通过 `MEMSIZE` 指定对照轮的请求上限，`--reuse` 沿用来源载荷。loader 在缺少 memsize 时按 6 GiB 请求，缺少 identity 时使用 iPhone X（d22）身份，曾导致 UIKit 进程弹出 Misconfigured Device。[批 4 记录](../../docs/progress/2026-11-25-batch4-identity.md)
 
 GPU 档位：`1` 固定 160 MHz；`2`～`N` 时内核按负载和触摸在下限（`adreno8_floor`，默认第 3 档）与第 N 档之间切换。第 3～7 档为 342、389、443、525、607 MHz，8～10 档为 660、734、832 MHz，K90 这颗芯片（speed bin 232）另有 11～14 档 900、967、1050、1100 MHz（`adreno8_cx.c` 的 `adreno8_boot_speeds`，`12377-rate5` 起）。超过本芯片档位数的取值截到最高档（`12377-rate6` 起）；`34209c1` 之前的内核只支持 1。`make-payload.py` 默认 3、`cycle.py` 默认 14，对比轮次时要显式写档位。
 
@@ -338,7 +338,7 @@ ANDROID_SERIAL=<序列号> python3 tools/k90auto/cycle.py LABEL --kernel 12377-c
 python3 tools/k90auto/respin.py docs/progress/evidence/k90auto/kernel-NAME-LABEL --env iconservicesagent:-FD_MESA_DEBUG --restart iconservicesagent --wait 30 --tour "home@3*2"
 ```
 
-- 默认值：内核记录由 [`cycle.py`](cycle.py) 的 `KERNEL` 定义，可用 `--kernel` 选择；其余为 `--seconds 900`、`jobs/rc.jobs.interactive`、`GPU_SPEED=14`、CPU 参数 `cpus=4 bootcpu=7 small_cores_after=0`。启动测试轮后最多等 420 s 看到开机解锁，等不到就跳过操作并结束这一轮。
+- 默认值：内核记录由 [`cycle.py`](cycle.py) 的 `KERNEL` 定义，可用 `--kernel` 选择；其余为 `--seconds 900`、`jobs/rc.jobs.interactive`、`GPU_SPEED=14`、CPU 参数 `cpumask=0x3f bootcpu=5 small_cores_after=0`。启动测试轮后最多等 420 s 看到开机解锁，等不到就跳过操作并结束这一轮。
 - 桌面启动参数见 [`boot_profile.py`](boot_profile.py) 与内核默认值 [`annibale_boot_defaults.h`](../../hackios-xnu-kernel/xnu/files/pexpert/gen/annibale_boot_defaults.h)；`cycle.py` 另启用 `gpu_log=1 touch_lat=1 fb_overlay=1` 并默认指向包含悬浮窗修复的 `12377-fb-overlay7` 内核；前两项参数供报告使用，最后一项在开发轮默认绘制性能悬浮窗。`--boot-args` 覆盖桌面配置或内核默认值中的单个键。`CYCLE_FIXED_ARGS` 整组替换桌面配置并关闭内核默认值，`CYCLE_CPU_ARGS` 和 `GPU_SPEED` 分别设置 CPU 参数与 GPU 档位。`CYCLE_PROGRAMS=路径[:路径]` 往辅助盘的 `/annibale/bin` 添加程序。
 - 默认桌面载荷使用 `modem=0 bb=1 modem_no_wds=1`。可打开原版「设置 → 蜂窝网络」，实体基带保持关闭。对照旧版无入口的桌面时用 `--boot-args 'bb=0'`。从该日常载荷复用并显式启动实体基带时，`bb` 默认改为 `0`；测试原版 CommCenter 接管须显式指定 `bb=1`。
 - `--reuse ROUND_DIR` 从指定轮次复制载荷，只改启动参数，并按需导入出厂 Wi-Fi 地址。原内核、辅助盘和启动卷用哈希核对，重新编译或更换固件时使用 `--kernel`。
@@ -434,7 +434,7 @@ python3 tools/k90auto/screenrec.py docs/progress/evidence/k90auto/kernel-NAME-LA
 - 设备侧命令集：根盘没有 `killall`、`ps`、`kill`、`echo` 这些常规工具，进程和文件操作走 `/annibale/bin/annsh` 内建：`restart 名字...`（SIGKILL 后由 launchd 拉起，冷启动某个守护进程的标准做法）、`ps`、`kill SIG PID`、`cat`、`ls`、`rm`、`mkdir -p`、`chmod`、`sysctl`、`pull`、`outbox`、`inbox`、`process`、`maps`、`threads`。完整列表在 `hackios-xnu-userland/userland/src/apps/annsh.c` 的命令表。`annsh` 不带参数和 `annsh help` 都进交互模式挂住，不要跑。
 - `oem` 是 loader 侧 fastboot 命令，经 rsh 发给 annsh 会报 `oem: No such file or directory`。用 `ui.py ROUND_DIR shot NAME` 取得 `run/NAME.png`。采样中的轮次由运行器处理，已留机的轮次直接读取 USB，操作期间须独占设备。检查 Alpha 时保留原始 `.raw` 和对应的 `.raw.json`。
 - 目录超过 annsh 的输出上限时，可用 `ls PATH NAME_PREFIX` 按名称前缀筛选。例如查看某个进程已写完的崩溃报告时，用 `MessagesBlastDoorService-` 匹配正式文件名。
-- 带内存功率采样的内核可用 `rsh.py ROUND sysctl kern.annibale.battery_power_capture=1` 开始采样，写 `0` 停止，然后读 `kern.annibale.battery_power_report`。最多保存 96 条，重新开始时清空，重启后不保留。保持 `battery_trace=0` 可避免同步写数据卷；内存采样只在常规电池轮询中加读 USB 输入电流。USB 电压和电流须在同一轮轮询内取得，否则两列均为 `0`。电池电流为负表示放电。
+- 带内存功率采样的内核可用 `rsh.py ROUND sysctl kern.annibale.battery_power_capture=1` 开始采样，写 `0` 停止，然后读 `kern.annibale.battery_power_report`。最多保存 512 条，重新开始时清空，重启后不保留。末列 `slept_ms` 为整片睡眠的累计毫秒数。采样自身会唤醒芯片，长时间待机改为首尾各读一次 `kern.annibale.battery_charge_uah`。保持 `battery_trace=0` 可避免同步写数据卷；内存采样只在常规电池轮询中加读 USB 输入电流。USB 电压和电流须在同一轮轮询内取得，否则两列均为 `0`。电池电流为负表示放电。
 - 对照锁屏停刷时，`fb_idle_probe=2` 允许向 `kern.annibale.display_autorefresh_probe` 写 `3` 停刷至多 80 秒、写 `4` 提前恢复。每段首尾读取 `kern.annibale.display_activity`，核对刷新状态与帧计数；按完整区间校验充电状态和功率读数。[锁屏手动恢复](../../docs/analysis/2026-12-01-rca-p9-sleep-wake-chain.md#106-锁屏内手动恢复刷新)
 - 唤醒、解锁、返回桌面和打开应用统一使用 `ui.py ROUND_DIR unlock|home|open`，用法见[真机调试手册 §4.1](../../docs/plan/device-test-playbook.md#41-唤醒解锁与打开应用)。`autounlock=1` 只负责冷启动。测相机照片模式时，打开 `com.apple.camera` 后用 `anntouch tap 0.5 0.83` 按快门，从 `emit` 和 DCIM 新文件确认拍照结果。
 - 冷启动相机测首拍：`annsh restart cameracaptured Camera` 后立刻开相机点快门，会话初始化提交在 GPU 排队最久，是复现跨命令缓冲时序问题的窗口。

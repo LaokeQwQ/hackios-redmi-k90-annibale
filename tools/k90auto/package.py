@@ -311,14 +311,14 @@ SERVICE_TRIALS = diagnostics.service_trials(os.environ, REST)
 # volume keys moved the volume bar and Control Center's slider, audiomxd stayed near idle. AUDIO=0 leaves
 # it out.
 AUDIO = os.environ.get("AUDIO", "1") == "1"
-AUDIO_SOURCES = ["userland/src/services/audio_plugin.c"]
+AUDIO_SOURCES = [package_root.AUDIO_INPUTS[0]]
 AUDIO_FLAGS = ["-Os", "-Wall", "-Wextra", "-bundle", "-framework", "CoreFoundation"]
 AUDIO_PLUGIN = "/lib/AnnibaleAudio.driver/AnnibaleAudio"
 # BLUETOOTH=1 (on by default when BT_FW carries the WCN7850 firmware, or when REST_ALLOW names bluetooth)
 # builds userland/src/services/bluetool.c into /bin/bluetool, points com.apple.BlueTool at it, lets the bluetooth
 # jobs through mkjobs.py's DENY, and sets KeepAlive and BT_HCI_TRANSPORT/BT_CHIP on com.apple.bluetoothd.
 BLUETOOTH = (os.environ.get("BLUETOOTH", "1" if BT_FW else "0") == "1" or "bluetooth" in os.environ.get("REST_ALLOW", "").split())
-BLUETOOL_SOURCES = ["userland/src/services/bluetool.c"]
+BLUETOOL_SOURCES = [package_root.BLUETOOL_INPUT]
 BLUETOOL_FLAGS = ["-Os", "-Wall", "-Wextra", "-Werror", "-fblocks"]
 REST_TRIAL = (os.environ.get("REST_ALLOW", "").split() + (["audio"] if AUDIO else []) + (["bluetooth"] if BLUETOOTH else []))
 REST_ALLOW = ["com.apple.dmd"] + REST_TRIAL
@@ -343,8 +343,7 @@ SHIM_FLAGS = ["-Os", "-Wall", "-Wextra", "-Werror", "-framework", "Foundation", 
 # output keeps the name libannibalemetal.dylib -- the adhoc signature's identifier is
 # <filename>-<UUID>, so any other output name yields a different whole-file hash with the same
 # __text and LC_UUID. Steps are in docs/analysis/2026-10-28-arm64e-userland-build-path.md §1.1.
-DRIVER_SOURCES = ["tools/userland-driver/annibalemetal.m",
-                  "tools/userland-driver/annibaledrawable.m"]
+DRIVER_SOURCES = list(package_root.METAL_SOURCES)
 DRIVER_FLAGS = ["-O1", "-framework", "Foundation", "-framework", "IOKit", "-framework", "Metal"]
 # Everything the two driver sources include. The manifest used to name only annibalemetal_blit.inc, and
 # when the shipped 827045e4… had to be traced to a commit the file that differed was
@@ -352,30 +351,7 @@ DRIVER_FLAGS = ["-O1", "-framework", "Foundation", "-framework", "IOKit", "-fram
 # hash did not, so the search could only end by rebuilding from candidate trees. The driver writes quoted
 # project includes relative to the including file, so the complete input set can be computed from the
 # sources themselves.
-def driver_include_closure():
-    quoted = re.compile(r'^\s*#\s*include\s+"([^"]+)"')
-    pending = list(DRIVER_SOURCES)
-    seen = set()
-    while pending:
-        name = pending.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        path = SRC_ROOT / name
-        if not path.is_file():
-            raise SystemExit(f"driver input {name} is missing")
-        for line in path.read_text(errors="replace").splitlines():
-            match = quoted.match(line)
-            if not match:
-                continue
-            child = os.path.normpath(os.path.join(os.path.dirname(name), match.group(1)))
-            if os.path.isabs(child) or child.startswith("../") or not (SRC_ROOT / child).is_file():
-                raise SystemExit(f"{name} includes {match.group(1)}, which is not a relative project file")
-            pending.append(child)
-    return sorted(seen - set(DRIVER_SOURCES))
-
-
-DRIVER_INCLUDES = driver_include_closure()
+DRIVER_INCLUDES = [name for name in package_root.metal_inputs(SRC_ROOT) if name not in DRIVER_SOURCES]
 
 # SpringBoard's 23G90 adaptations: the local activation state, the software icon selection, the
 # lock screen dismissal after boot (com.annibale.unlock dismisses it again) and the frame rate readback
@@ -794,7 +770,7 @@ def main():
                             *(p.source for p in LOG_PROBES), *(h for p in LOG_PROBES for h in p.includes),
                             *(AX_SOURCES if AX_PROCESSES else []),
                             *(STATUSBAR_SOURCES if STATUSBAR_PROCESSES else []),
-                            *(AUDIO_SOURCES + ["userland/src/services/audio_plugin_actuator.inc"] if AUDIO else []),
+                            *(package_root.AUDIO_INPUTS if AUDIO else []),
                             *(BLUETOOL_SOURCES if BLUETOOTH else []), *(["userland/mkcommcenter.py"] if BB_PATCH_COMM_CENTER else []),
                             "userland/src/inject/inject_sb26_airdrop.inc",
                             "userland/src/inject/inject_sb26_loc.inc", "userland/src/inject/inject_sb26_layers_extra.inc",
@@ -1116,6 +1092,9 @@ def main():
     report = {
         "base": str(BASE.relative_to(SRC_ROOT)), "base_root_sha256": protected[str(base_image)],
         "driver_sha256": driver_sha, "air_sha256": air_sha, "shim_sha256": sha(shim),
+        "driver_bundle_sha256": sha(driver_bundle),
+        "audio_enabled": AUDIO, "audio_sha256": sha(audio) if AUDIO else None,
+        "bluetooth_enabled": BLUETOOTH, "bluetool_sha256": sha(bluetool) if BLUETOOTH else None,
         "air_source_sha256": air_source,
         "userland_sha256": sha(userland), "userland_bytes": userland.stat().st_size,
         "inject_source_sha256": sha(SRC_ROOT / "userland/src/inject/inject.c"),
@@ -1175,6 +1154,9 @@ def main():
         raise SystemExit("the manifest would not record the build inputs, missing: "
                          + (", ".join(absent) if absent else "the whole sources section")
                          + f"\n(the kernel commit is {report.get('kernel', {}).get('commit', '?')})")
+    for key, name in package_root.runtime_files(report).items():
+        if after.get(name, {}).get("sha256") != report[key]:
+            raise SystemExit(f"{name}: APFS contents differ from the current runtime output")
     (OUT / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({k: report[k] for k in
                       ["base_root_sha256", "shim_sha256", "driver_sha256", "air_sha256",

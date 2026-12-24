@@ -18,7 +18,7 @@ UFS_COUNTERS = ("interrupts", "requests", "bytes", "writes", "write_bytes")
 UFS_COMMAND = "\n".join(f"sysctl kern.annibale.ufs_native_{key}" for key in UFS_COUNTERS)
 POWER_CAPTURE = "kern.annibale.battery_power_capture"
 POWER_REPORT = "kern.annibale.battery_power_report"
-POWER_COLUMNS = "uptime_ms utc_ms usb_uV usb_uA battery_uV battery_uA temp_centiC soc shown ext status"
+POWER_COLUMNS = "uptime_ms utc_ms usb_uV usb_uA battery_uV battery_uA temp_centiC soc shown ext status slept_ms"
 BATTERY_STATUS_FULL = 4
 # Allow the kernel's 5 s poll interval plus scheduling and PMIC response delay.
 POWER_MAX_GAP_MS = 7000
@@ -126,9 +126,13 @@ def process_io_delta(before, after):
 def power_report(text, duration_s):
     lines = text.splitlines()
     info = re.fullmatch(re.escape(POWER_REPORT) + r" = active=0 rows=(\d+) limit=(\d+)", lines[0]) if lines else None
-    fields = POWER_COLUMNS.split()
+    # An older kernel has no sleep counter. Accept only its exact header; never
+    # guess whether a truncated current row was really an older measurement.
+    header = lines[1] if len(lines) > 1 else ""
+    fields = header.split()
     values = [tuple(map(int, line.split())) for line in lines[2:]]
-    if (not info or lines[1:2] != [POWER_COLUMNS] or len(values) != int(info[1])
+    if (not info or header not in (POWER_COLUMNS, POWER_COLUMNS.removesuffix(" slept_ms"))
+            or len(values) != int(info[1]) or len(values) > int(info[2])
             or any(len(row) != len(fields) for row in values)):
         raise ValueError("incomplete in-memory battery power output")
     gaps = [b[0] - a[0] for a, b in zip(values, values[1:])]
@@ -148,6 +152,11 @@ def power_report(text, duration_s):
               "max_sample_gap_ms": max_gap,
               "full_usb_window": (1 < len(full) == len(rows) < int(info[2]) and max_gap <= POWER_MAX_GAP_MS
                                   and span >= minimum_span_ms)}
+    if "slept_ms" in fields and len(rows) >= 2:
+        sleep = [row["slept_ms"] for row in rows]
+        if sleep[0] < 0 or any(b < a for a, b in zip(sleep, sleep[1:])):
+            raise ValueError("invalid cumulative SoC sleep counter")
+        result["soc_slept_ms"] = sleep[-1] - sleep[0]
     if result["full_usb_window"]:
         usb = [row["usb_uV"] * row["usb_uA"] / 1e12 for row in rows]
         battery = [row["battery_uV"] * row["battery_uA"] / 1e12 for row in rows]

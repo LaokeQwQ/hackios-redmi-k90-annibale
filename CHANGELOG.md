@@ -2,9 +2,20 @@
 
 [上游安装包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
 
-**社区分支 · [v0.3.5-preview.5](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.5)（2026-12-22）** 本版只发布源码和测试资料，无需执行下方的刷机升级步骤。以下安装与升级说明仍对应上游正式版。
+**社区分支 · [v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)（2026-12-24）** 本版只发布源码和测试资料。下方正式版安装和升级步骤不适用于本预览。
 
 ## 1. 升级说明
+
+### [v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)（2026-12-24，社区源码预览）
+
+- 核对三个上游仓库的公开 Issue，按[逐项记录](docs/progress/2026-12-24-issue-coverage.md)区分实现、部分覆盖、待定位与平台限制。通过 `python3 tools/issue-coverage.py --live` 可检查清单是否过时。
+- 同步内核、用户态的 `k90-port` 及顶层 K90 相关工具和文档。修正 Linux 7.0.14 的无线驱动补丁上下文，保留本分支的蓝牙队列、休眠和 USB 音频代码。
+- 修正蓝牙中断与休眠交接、扬声器启动恢复、触控和接近模式下发。补充时钟、屏幕唤醒、Metal 行距与方向处理的宿主回归。菜单和电脑命令两条返回 HyperOS 的路径都在确认切槽成功后播放过渡。
+- 同步上游 #53：修正 Skiko 获取新命令缓冲区时的初始状态、内部错误码、分支采样器和两类 OpenGL 图元。上游在哔哩哔哩 9.25.0 的测试结果不是本分支的真机结果。
+- 针对 #55 复现两种整屏视频缓冲超过旧上限的问题，将 Metal 这一路的上限设为 18 MiB，补充完整分辨率、越界与失败回收测试。抖音白闪仍待真机复测。
+- 针对 #56，按服务保留屏幕时间所需的七项原始通知，在组合试验中检查电池与储存详情服务。旧卷已有储存服务，应用占用无法载入的根因尚未确定；三个页面均未在真机验收。
+- 构建时核验实际内核输入和产物，打包时记录音频、Metal 等组件的来源，并核对最终设备候选和旧镜像。保留旧版本供比较，不将设备镜像、私有日志或固件发布到仓库。
+- 未在新内核和新用户态组合下完成手机验收。没有开启新充电协议，也未将板级 USB 主机、耳机电量、原生屏幕使用时间和电池统计列为已解决。
 
 ### [v0.3.5-preview.5](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.5)（2026-12-22，社区源码预览）
 

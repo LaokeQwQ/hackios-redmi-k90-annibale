@@ -44,11 +44,11 @@ backlog 原文与逐项排查见 notes P11 节。现有调速器对交互负载�
 
 ## 10. 固件档位匹配和只读模式的窗口采样
 
-启动时，驱动用 SCMI 返回的 key 查找固件档位表。旧实现遇到不在表内的 key，会沿用索引 0，报告最低频率，并以该档位开始调速。宿主向 domain 1 返回未知 key 99 时复现了该问题。[修复前断言](../../out/p11-scmi-read.zF76WTdj/before.log)
+启动时，驱动用 SCMI 返回的 key 查找固件档位表。旧实现遇到不在表内的 key，会沿用索引 0，报告最低频率，并以该档位开始调速。宿主向 domain 1 返回未知 key 99 时复现了该问题。修复前断言（本地 `out/p11-scmi-read.zF76WTdj/before.log`）
 
 驱动现在要求应答成功、带有档位字段，且能匹配表内的 key。任何一项不满足时，该域不参与调速。另一域读回正常时仍能独立工作。在只读报告模式 `cpufreq=2` 下，每个 30 秒窗口末各查询一次有档位表且含本机 CPU 的域。报告给出固件 key 和表中对应的 kHz。该采样无法给出窗口内的驻留比例或 CPU 实际时钟。[驱动](../../hackios-xnu-kernel/xnu/files/bsd/dev/annibale/annibale_cpufreq.c)
 
-宿主覆盖未知 key、短应答、固件错误、另一域继续调速，以及报告窗口之间固件自行换档。正常调速模式仍只在启动时读取该档位。已完成 ARM64 内核链接。K90 只读模式的实际对照见第 11 节。[定向回归](../../out/p11-scmi-read.zF76WTdj/after.log) · [整核构建](../../out/p6-p11-host.bobphur2/build-verification.json)
+宿主覆盖未知 key、短应答、固件错误、另一域继续调速，以及报告窗口之间固件自行换档。正常调速模式仍只在启动时读取该档位。已完成 ARM64 内核链接。K90 只读模式的实际对照见第 11 节。定向回归（本地 `out/p11-scmi-read.zF76WTdj/after.log`） · 整核构建（本地 `out/p6-p11-host.bobphur2/build-verification.json`）
 
 ## 11. K90 只读模式的窗末档位与短加法链
 
@@ -63,4 +63,4 @@ backlog 原文与逐项排查见 notes P11 节。现有调速器对交互负载�
 | 1 | 0 | 24 | 1016.64 |
 | 1 | 1 | 7 | 1016.47 |
 
-四个逻辑 CPU 的中位数与各自域的固件档位接近。CPU 0 的最慢样本为 826.68 MHz。第 2、3 个窗末由相邻内核日志分别定位在 79.810–79.839 秒和 109.636–109.853 秒。读数只覆盖短链运行时段和窗末查询，窗口内各档驻留比例、前台线程频率及实际 GMU 时钟仍待测量。[逐次读数及逻辑 CPU 映射](../../out/p11-window.iR63J35M/timings.json) · [探针源码](../../hackios-xnu-userland/userland/src/tests/cpu_test.c)
+四个逻辑 CPU 的中位数与各自域的固件档位接近。CPU 0 的最慢样本为 826.68 MHz。第 2、3 个窗末由相邻内核日志分别定位在 79.810–79.839 秒和 109.636–109.853 秒。读数只覆盖短链运行时段和窗末查询，窗口内各档驻留比例、前台线程频率及实际 GMU 时钟仍待测量。逐次读数及逻辑 CPU 映射（本地 `out/p11-window.iR63J35M/timings.json`） · [探针源码](../../hackios-xnu-userland/userland/src/tests/cpu_test.c)

@@ -42,6 +42,7 @@ K = REPO / "hackios-xnu-kernel"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "tools/k90auto"))
 sys.path.insert(0, str(REPO / "hackios-xnu-userland/tools/apfs"))
+import kernel_provenance  # noqa: E402
 import package_root  # noqa: E402
 import localfiles  # noqa: E402
 from localfiles import file_sha256 as digest  # noqa: E402
@@ -341,9 +342,22 @@ def verify_app_pack(packed, source_root):
     for name in ("inject_app.c", "inject_app_network.inc"):
         rel = f"userland/src/inject/{name}"
         require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
-    require(packed / "root/bin/input26-service", record, "input26_sha256")
-    require(packed / "root/bin/annsh", record, "annsh_sha256")
-    for rel in ("userland/compile_targets.py", "userland/src/apps/annsh.c", *package_root.INPUT_SOURCES):
+    try:
+        binaries = package_root.runtime_files(record)
+        metal_sources = package_root.metal_inputs(source_root / "hackios-xnu-kernel")
+    except ValueError as exc:
+        raise SystemExit(f"{manifest}: {exc}; {rebuild}") from exc
+    for key, name in binaries.items():
+        require(packed / "root" / name.lstrip("/"), record, key)
+    for rel in metal_sources:
+        require(source_root / "hackios-xnu-kernel" / rel, record["sources"], rel)
+    inputs = ["userland/compile_targets.py", "userland/src/apps/annsh.c", "userland/src/apps/orientd.c",
+              *package_root.INPUT_SOURCES]
+    if record["audio_enabled"]:
+        inputs.extend(package_root.AUDIO_INPUTS)
+    if record["bluetooth_enabled"]:
+        inputs.append(package_root.BLUETOOL_INPUT)
+    for rel in inputs:
         require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
 
 
@@ -391,6 +405,15 @@ def main():
                  *apfs_tools]:
         if not path.is_file():
             raise SystemExit(f"{path}: missing; build it first (docs/development.md)")
+    # Do not let direct invocations of the release builder silently pair a
+    # prebuilt kernel from an older release with this checkout's revision.
+    src = Path(os.environ.get("XNU26_SRC") or K / "xnu-src/xnu-12377.121.6").resolve()
+    try:
+        linked = kernel_provenance.check_record(K, src)
+        if kernel_provenance.digest(args.kernel) != linked["kernel_sha256"]:
+            raise ValueError("--kernel does not match the recorded kernel build")
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"kernel provenance: {exc}; rerun tools/release/build-all.sh kernel") from exc
     shown = loader_version(loader_efi)
     if shown != args.version:
         raise SystemExit(f"{loader_efi} shows loader version {shown}, not {args.version}: build it with "
@@ -412,6 +435,7 @@ def main():
     if bundle.exists():
         shutil.rmtree(bundle)
     (bundle / "root").mkdir(parents=True)
+    (bundle / "root").chmod(0o755)
     for rel, kind, mode, target in entries:
         dest = bundle / "root" / rel
         if kind == "dir":
@@ -450,6 +474,8 @@ def main():
         boot_sha = digest(boot)
 
     shutil.copyfile(args.kernel, bundle / "payload/kernel.bin")
+    if digest(bundle / "payload/kernel.bin") != linked["kernel_sha256"]:
+        raise SystemExit("the kernel changed during release assembly")
     shutil.copyfile(flashboot, bundle / "payload/flashboot.apfs")
     (bundle / "android").mkdir()
     for path in android:

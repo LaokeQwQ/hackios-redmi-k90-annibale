@@ -39,13 +39,18 @@ ios() { IPSW_DIR=$K/out/ipsw/v57/26 bash "$U/ios26/fetch.sh"; }  # a check when 
 
 kernel() (
 	cd "$K"
-	[ -d xnu-src/xnu-12377.121.6 ] || xnu26/apply.sh
+	export XNU26_SRC="${XNU26_SRC:-$K/xnu-src/xnu-12377.121.6}"
+	[ -d "$XNU26_SRC" ] || xnu26/apply.sh "$XNU26_SRC"
+	export XNU26_SRC="$(cd "$XNU26_SRC" && pwd -P)"
+	python3 "$R/tools/release/kernel_provenance.py" preflight --src "$XNU26_SRC"
 	xnu26/deps-macos.sh --stage1
 	xnu26/build-macos.sh exporthdrs installhdrs
 	xnu26/deps-macos.sh --stage2
 	xnu26/build-macos.sh
 	# a copy rather than register-kernel.py, which refuses a name it has used: this phase runs again
-	cp xnu-src/xnu-12377.121.6/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 out/xnu12377-local.bin
+	mkdir -p out
+	cp "$XNU26_SRC/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837" out/xnu12377-local.bin
+	python3 "$R/tools/release/kernel_provenance.py" record --src "$XNU26_SRC"
 )
 
 userland() (
@@ -72,13 +77,14 @@ package() {
 }
 
 loader() {
+	python3 tools/release/kernel_provenance.py check
 	# without RELEASE_VERSION, build.sh names the commit (and "-dirty") as the loader's version
 	(cd "$K" && env ${RELEASE_VERSION:+LOADER_VERSION="$RELEASE_VERSION"} EXTRA_CFLAGS=-DDIRECT_PHONE_PLAT \
 		BUILD_ID="$(git log -1 --format=%H -- xnuloader)" xnuloader/build.sh)
 	python3 "$K/xnuloader/mkstandalone.py" --no-lz4 --kernel "$K/out/xnu12377-local.bin" \
 		--ramdisk "$K/out/ios26-resume/bbmetal-device/root.apfs" --boot-image "$U/userland/flashboot.apfs" \
 		-o "$K/out/standalone-payload.bin"
-	python3 "$K/tools/reseal-loader-img.py" "$LOADER_IMAGE" "$K/out/standalone-payload.bin" -o "$K/out/boot-a-ios.img"
+	python3 "$K/tools/reseal-loader-img.py" "$LOADER_IMAGE" "$K/out/standalone-payload.bin" -o "$K/out/boot-ios-candidate.img"
 }
 
 android() { bash "$K/tools/android/build.sh"; }
@@ -120,4 +126,4 @@ phase loader
 phase android
 phase apfstool
 echo "next: python3 tools/release/build-release.py ${RELEASE_VERSION:-vX.Y.Z} --kernel hackios-xnu-kernel/out/xnu12377-local.bin" \
-	"--loader-image $LOADER_IMAGE --expect-boot hackios-xnu-kernel/out/boot-a-ios.img"
+	"--loader-image $LOADER_IMAGE --expect-boot hackios-xnu-kernel/out/boot-ios-candidate.img"

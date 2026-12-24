@@ -1,21 +1,79 @@
 """Check the APFS volume actually loaded by launchd, including its root inode."""
 import hashlib
 import os
+import posixpath
+import re
 import stat
 
 AIR = "/lib/libannibaleair.dylib"
 PUBLIC_DIRS = ("/", "/bin", "/lib", "/etc", "/xpc", "/LaunchDaemons")
 ROOT_MODE = 0o755
+METAL_SOURCES = ("tools/userland-driver/annibalemetal.m", "tools/userland-driver/annibaledrawable.m")
+AUDIO_INPUTS = (
+    "userland/src/services/audio_plugin.c",
+    "userland/src/services/audio_plugin_actuator.inc",
+    "userland/src/services/audio_plugin_codec.inc",
+    "userland/src/services/annibale_audio.h",
+)
+BLUETOOL_INPUT = "userland/src/services/bluetool.c"
+RUNTIME_FILES = {
+    "air_sha256": AIR,
+    "driver_sha256": "/lib/libannibalemetal.dylib",
+    "driver_bundle_sha256": "/lib/AnnibaleMetal.bundle/AnnibaleMetal",
+    "audio_sha256": "/lib/AnnibaleAudio.driver/AnnibaleAudio",
+    "bluetool_sha256": "/bin/bluetool",
+    "input26_sha256": "/bin/input26-service",
+    "annsh_sha256": "/bin/annsh",
+    "orientd_sha256": "/bin/orientd",
+}
 INPUT_SOURCES = (
     "userland/src/annibale_boot_args.h",
     "userland/src/services/annibale_input.h",
     "userland/src/services/input26_service.c",
     "userland/src/services/input26_service.entitlements",
     "userland/src/services/input26_pollers.inc",
+    "userland/src/services/input26_sensor_reader.inc",
     "userland/src/services/input26_mag.c",
     "userland/src/services/input26_motion_fusion.c",
     "userland/src/services/input26_motion_fusion.h",
 )
+
+
+def metal_inputs(root):
+    """Recompute transitive quoted includes from the checkout, not from the pack record."""
+    quoted = re.compile(r'^\s*#\s*include\s+"([^"]+)"')
+    pending = list(METAL_SOURCES)
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        path = root / name
+        if not path.is_file():
+            raise ValueError(f"driver input {name} is missing")
+        seen.add(name)
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = quoted.match(line)
+            if not match:
+                continue
+            child = posixpath.normpath(posixpath.join(posixpath.dirname(name), match[1]))
+            if not child.startswith("tools/userland-driver/") or "\\" in child or ":" in child:
+                raise ValueError(f"{name}: include outside the driver source tree")
+            pending.append(child)
+    return sorted(seen)
+
+
+def runtime_files(record):
+    """An explicit opt-out is different from an old, incomplete manifest."""
+    paths = RUNTIME_FILES.copy()
+    for flag, key in (("audio_enabled", "audio_sha256"), ("bluetooth_enabled", "bluetool_sha256")):
+        if type(record.get(flag)) is not bool:
+            raise ValueError(f"missing or invalid runtime selection: {flag}")
+        if not record[flag]:
+            if record.get(key) is not None:
+                raise ValueError(f"{flag} conflicts with {key}")
+            del paths[key]
+    return paths
 
 
 def records(path, volume_name=None, *, keep_bodies=True):
