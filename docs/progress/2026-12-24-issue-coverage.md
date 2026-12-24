@@ -64,7 +64,7 @@
 | [#52](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/52) | 关闭 | 1 | 截屏有快门声但没有图片 | 已接入 | `K:iosurface-row-policy` 覆盖 4832 字节行走拷贝，`K:iosurface-abi` 覆盖内核布局 | 实体按键后验证动画、相册 PNG、分辨率与重开；主机截帧不能替代 | 2026-12-24T02:35:05Z |
 | [#53](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/53) | 关闭 | 4 | Skiko 字形绘制崩溃、视频黑屏 | 已接入 | `K:metal-status` 检查命令缓冲区状态；`K:metal-completion`、`K:metal-shared-event` 需 macOS；`A:air-sampler-phi`、`A:air-metal-primitive`、`A:air-texture-usage` 检查采样器与图元 | 上游在 9.25.0 验证，本分支仍须复测首页、弹幕、详情与竖屏播放；不等于相机录像恢复 | 2026-12-24T05:56:21Z |
 | [#54](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/54) | 开放 | 0 | 性能与功耗优化 | 部分 | `K:framebuffer-overlay`、`K:framebuffer-usage` 和 `K:iomfb-selectors` 测工作耗时、开关与用量页；`K:annibale-cpufreq`、`K:goodix-rest`、`A:air-clear-plan`、`T:idle-sample` 测调度、休眠和计量 | 同机测滑动、静置、息屏功耗、温升与首次唤醒，不引用他机瓦数作本机结果 | 2026-12-24T09:56:57Z |
-| [#55](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/55) | 开放 | 0 | 抖音仅视频层偶发白闪 | 部分 | `K:metal-nocopy-video` 重现并修正两种整屏分配被 16 MiB 上限拒绝；`A:air-memory-buffer` 和 `A:air-surface-alias` 检查导入、边界、清理和别名同步 | 连续滑动切换视频并对照静态图文，确认空缓冲与白闪是否同步消失，观察内存峰值和掉帧 | 2026-12-24T06:38:14Z |
+| [#55](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/55) | 开放 | 0 | 抖音仅视频层偶发白闪 | 部分 | `K:metal-nocopy-video` 重现并修正两种整屏分配被 16 MiB 上限拒绝；`A:air-memory-buffer` 和 `A:air-surface-alias` 检查导入、边界、清理和别名同步；`K:air-writeback-posix` 单独检查无写入时的快速路径与回写后的引用计数 | 连续滑动切换视频并对照静态图文，确认空缓冲与白闪是否同步消失，观察内存峰值和掉帧 | 2026-12-24T06:38:14Z |
 | [#56](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/56) | 开放 | 0 | 电池用量一直加载、储存空间没有应用占用、屏幕使用时间卡死或无数据 | 部分 | `T:package-services` 核对统计服务和首次解锁等通知。旧卷缺主 PowerLog 任务但有储存服务；`K:apfs-ioctl` 新增目录统计边界与错误检查，不把部分目录计为完整结果 | 分开验证电池用量曲线、应用列表与占用、屏幕时间交互和累计。启动任务存在不等于查询成功 | 2026-12-24T06:52:22Z |
 | [#57](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/57) | 关闭 | 1 | 横屏液态玻璃背景旋转、错位和拉伸 | 已接入 | 已合入上游 `01232055`。着色器读取与显式复制使用物理存储，渲染与解析保留逻辑坐标。`K:metal-rotation-storage` 交叉测试源和目标旋转组合 | 上游横屏控制中心、库乐队已验证；本机仍需对照同一位置的文字、缩略图与背景边缘 | 2026-12-24T09:52:13Z |
 
@@ -115,6 +115,17 @@
 
 离线可用 `python3 tools/issue-coverage.py --snapshot 本地文件.json`。输入为顶层 REST Issue 数组，或以三个仓库名为键的数组字典；单仓输入只核对顶层。源记录和日志仅保留在本地。
 
+### 4.1 逐项导出和复核
+
+在干净检出中使用一个尚不存在的文件路径。即使有测试失败或跳过，只要完整运行并成功清理临时目录，仍会保存当轮结果；不会覆盖已有文件。
+
+```sh
+python3 tools/run-host-tests.py --issue-matrix --issue-report /tmp/k90-issue-host.json
+python3 tools/issue-coverage.py --report /tmp/k90-issue-host.json
+```
+
+报告只含相对测试名、清单行和脚本的摘要、逐脚本结果及逐问题归类，不含日志、标题、文件系统绝对路径或手机标识。核对器会重新解析清单，拒绝漏项、重复字段、错误归类、陈旧脚本和前后不一致的清单，失败或跳过仍返回非零值。可同时加 `--live` 比对线上元数据。该文件用于核对一致性，不证明来源，不涵盖所有编译输入，也不能证明测试已在手机上运行。分享结果时还须附上相应的源码修订和环境。
+
 ## 5. 各版本离线结果
 
 `python3 tools/run-host-tests.py --issue-matrix` 只运行表格引用且已由宿主测试入口登记的脚本，按精确路径去重。不接受子串筛选。脚本会分别打印测试未通过、未完整运行、已通过、无对应脚本的编号；发生失败返回 1，只有跳过而无其他失败时返回 2。没有测试的条目单列为 `NO-TEST`，不充当通过数。即使全部引用测试都通过，也不能据此关闭 Issue。
@@ -131,3 +142,14 @@
 关联测试首次复跑时，`mkapfs-root-mode` 因下载外部检查器超时。改为按项目锁定的源码树构建 `apfsck`，应用仓库自带的宿主补丁后重新运行完整关联集。上述关联统计采用复跑结果。扩大范围的独立运行中，该脚本的可选检查器未能下载，脚本自身的两项根目录断言通过；两组明细分别列出。
 
 发布附件仅提供去除日志正文的逐项结果、源码修订和校验值。Linux 运行使用了本机编译兼容头；原生框架测试、完整内核与用户态链接、产物在机身上的回读仍需各自验收。
+
+### 5.2 v0.3.5-preview.7
+
+本轮新增了横屏背景问题 #57。三仓检查共 54 条，19 条开放、35 条关闭，已阅读 156 条评论。相对于前一版，重点补查了听筒与 USB 竞争、麦克风会话结束、目录统计错误返回、图形视图同步和固件分块上限。
+
+- Linux 兼容环境：逐项执行清单引用的 72 个脚本，70 个通过，2 个因环境内没有 `xcrun` 失败，0 个跳过。按编号归并，46 条的所有引用脚本通过，#53 有两项失败，#3、#6、#11、#23、#26、#30、#46 七条没有引用脚本。
+- Linux 扩展回归：另一次 227 个脚本的运行中，200 个返回成功、21 个非零退出、6 个明确跳过。其中 71 个与清单引用的脚本重叠。单独的 POSIX 回写脚本仅计入前一组。两个结果集不能直接相加。
+- 首轮 macOS 26 补测（[构建记录](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/actions/runs/51575482270)）：57 项脚本实际运行，53 项成功。音频、相机、传感器及场景组 23 项全部通过；其余四项失败分别为 Metal 并发反例未报警、两个纹理夹具与源码不同步、ARM64 链接测试未使用系统库。此外软件回放在链接时引用了硬件驱动的两个符号，导致后续三个测试未启动。这不是最终版的通过记录。
+- 本轮修订将无设备的软件绘制路径与硬件提示分开，保留一次真实绘制调用。Linux 和 Windows 各通过 8 个回放来源测试，Linux 另通过 AIR 别名、纹理回写、ARM64 图形库标记和 11 个候选核对用例。设备的内核、用户态与系统镜像未由这些测试生成。
+
+本次 Linux 输出已由独立的报告读取流程重新核对，保留缺少原生框架的失败记录。#53 需要结合原生验收记录阅读，不能据此判断终端应用的实际画面。

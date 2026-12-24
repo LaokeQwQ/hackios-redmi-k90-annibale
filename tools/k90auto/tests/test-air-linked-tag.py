@@ -61,13 +61,14 @@ class LinkedTag(unittest.TestCase):
         if sys.platform == "darwin":
             compiler = ["xcrun", "-sdk", "iphoneos", "clang", "-arch", "arm64e", "-miphoneos-version-min=16.0"]
         elif os.environ.get("K90_AIR_CROSS_CLANG"):
-            compiler = [os.environ["K90_AIR_CROSS_CLANG"], "-target", "arm64-apple-ios16.0", "-fuse-ld=lld"]
+            compiler = [os.environ["K90_AIR_CROSS_CLANG"], "-target", "arm64-apple-ios16.0", "-fuse-ld=lld",
+                        "-nostdlib"]
         else:
             self.skipTest("real AIR inventory checked; ARM64 Mach-O linker not configured")
         for stale in (False, True):
             if stale:
                 header.write_bytes(inputs.header(self.identity))
-            subprocess.run([*compiler, "-Os", "-dynamiclib", "-nostdlib", "-Wl,-dead_strip",
+            subprocess.run([*compiler, "-Os", "-dynamiclib", "-Wl,-dead_strip",
                             str(tag_c), "-o", str(self.lib)], check=True)
             if stale:
                 with self.assertRaises(ValueError):

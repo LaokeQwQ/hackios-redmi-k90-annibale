@@ -57,6 +57,7 @@ jobs:
         run: |
           python3 tools/run-host-tests.py --exact \
             hackios-xnu-kernel/tools/tests/test-annibale-perf2.py \
+            hackios-xnu-kernel/tools/tests/test-air-writeback-posix.py \
             hackios-xnu-kernel/tools/tests/test-framebuffer-overlay.py \
             hackios-xnu-kernel/tools/tests/test-framebuffer-usage.py \
             hackios-xnu-kernel/tools/tests/test-iomfb-selectors.py \
@@ -105,6 +106,7 @@ jobs:
           python3 tools/run-host-tests.py --exact \
             tools/tests/test-host-selection.py \
             tools/tests/test-issue-coverage.py \
+            tools/tests/test-issue-report.py \
             tools/k90auto/tests/test-air-identity.py \
             tools/k90auto/tests/test-air-linked-tag.py \
             tools/k90auto/tests/test-package-services.py \

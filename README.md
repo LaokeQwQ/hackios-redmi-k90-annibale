@@ -10,11 +10,11 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[v0.3.5-preview.6 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)**　[53 条上游 Issue 逐项核对](docs/progress/2026-12-24-issue-coverage.md)　[更新日志](CHANGELOG.md)
+**[v0.3.5-preview.7 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.7)**　[54 条上游 Issue 逐项核对](docs/progress/2026-12-24-issue-coverage.md)　[更新日志](CHANGELOG.md)
 
-本次同步 K90 内核与用户态，补齐屏幕时间的七项原生通知并加强电池与储存统计服务检查，修正 1440 宽视频帧被 16 MiB 上限拒绝的问题，修正蓝牙休眠与收发队列交接、扬声器设备延迟上线、触控模式下发、Wi-Fi 驱动补丁和菜单切回澎湃时的过渡。离线检查覆盖了部分故障路径，不能据此认定截图、蜂窝驻网、相机录制或蓝牙长播已在手机上恢复。
+这版把听筒从 USB 播放切换中分离，修复音量写入临时失败后持续无声、麦克风关闭后仍被驱动判为活动的问题。同步了横屏画面、APFS 目录统计和帧率悬浮窗的上游改动，保留本分支的功耗页。还修正了多个图形视图间读取旧像素、未对齐的固件映射超过分块上限和明确选择开放 Wi-Fi 时无法关联的问题。
 
-本版只发布源码和验证记录，**不含刷机包**。[旧 M3E 候选](docs/progress/2026-12-22-b-candidate.md)沿用 v0.3.4 内核，不能拿来验证新驱动。[构建指南](docs/development.md)新增内核来源、启动卷和本机候选校验；只换引导器或权限的旧镜像会被拒绝。
+本版只发布源码和验证记录，**不含刷机包**。54 条中，相关代码已接入 21 条、部分覆盖 25 条、待定位 3 条、另有 5 条平台限制。这不是手机实测通过数。录像保存、设置里的三个统计页、蓝牙长播等仍需真机复测。[旧 M3E 候选](docs/progress/2026-12-22-b-candidate.md)沿用 v0.3.4 内核，不能验证新驱动；[构建指南](docs/development.md)说明如何核对内核、图形库和启动卷。
 
 > [!WARNING]
 >
@@ -64,7 +64,7 @@
 本仓固定引用本分支的[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel/tree/main)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland/tree/main)。TrollStore 子模块沿用原版本。使用 Git 获取这三个子模块，GitHub 自动生成的源码压缩包不含子模块内容。
 
 ```sh
-git clone --branch v0.3.5-preview.6 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
+git clone --branch v0.3.5-preview.7 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
 cd hackios-redmi-k90-annibale
 git submodule status
 ```

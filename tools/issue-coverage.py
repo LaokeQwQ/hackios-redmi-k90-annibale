@@ -9,7 +9,11 @@ text, writes to GitHub, or treats a closed issue as a passing device test.
 import argparse
 from collections import Counter
 from datetime import datetime
+import hashlib
 import json
+import os
+import runpy
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -143,6 +147,66 @@ def dispositions(cases, results):
     return grouped
 
 
+def inputs(cases):
+    """Fingerprint the cited rows and exact scripts, not unrelated prose or host paths."""
+    def digest(text):
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    text = DOC.read_text(encoding="utf-8")
+    current = {}
+    document(text, current)
+    require(current == cases, "issue references changed during the run")
+    rows = "\n".join(line for line in text.splitlines() if line.startswith("| [#"))
+    paths = set().union(*cases.values())
+    paths.update(ROOT / "tools" / name for name in
+                 ("issue-coverage.py", "run-host-tests.py", "check-batch-clean.py"))
+    return {"rows_sha256": digest(rows),
+            "scripts_sha256": {p.relative_to(ROOT).as_posix(): digest(p.read_text(encoding="utf-8"))
+                               for p in sorted(paths)}}
+
+
+def report(cases, results, before):
+    """One row per issue, one verdict per script. No log text or device data."""
+    require(before == inputs(cases), "issue rows or scripts changed during the run")
+    require(set(results) == set().union(*cases.values()), "missing or unexpected test results")
+    require(all(s in ("PASS", "FAIL", "SKIP") for s in results.values()), "invalid host verdict")
+    grouped = dispositions(cases, results)
+    statuses = {n: state for state, numbers in grouped.items() for n in numbers}
+    relative = {p: p.relative_to(ROOT).as_posix() for p in results}
+    return {"format": 1, "device": "NOT_TESTED", "inputs": before,
+            "tests": {relative[p]: results[p] for p in results},
+            "issues": {str(n): {"host": statuses[n], "tests": sorted(relative[p] for p in cases[n])}
+                       for n in cases}}
+
+
+def save_report(dest, data):
+    # Don't replace a previous run or leave an interrupted write at the target name.
+    with tempfile.TemporaryDirectory(prefix=".issue-", dir=dest.parent) as temp:
+        out = Path(temp) / "report.json"
+        out.write_bytes((json.dumps(data, indent=2, sort_keys=True) + "\n").encode("ascii"))
+        os.link(out, dest)
+
+
+def verify_report(path):
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), "duplicate report field")
+        return obj
+
+    runner = runpy.run_path(str(ROOT / "tools/run-host-tests.py"))
+    tests, cases = select_tests(runner["discover"]())
+    raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    require(isinstance(raw, dict) and isinstance(raw.get("tests"), dict), "invalid host report")
+    results = {p: raw["tests"].get(p.relative_to(ROOT).as_posix()) for _, p in tests}
+    expected = report(cases, results, inputs(cases))
+    require(json.dumps(raw, sort_keys=True) == json.dumps(expected, sort_keys=True),
+            "stale report, incorrect issue mapping or inconsistent verdict")
+    for label, numbers in dispositions(cases, results).items():
+        print(f"{label} ({len(numbers)}):", " ".join(f"#{n}" for n in numbers))
+    print("Host report consistent; no device verdict.")
+    return 1 if "FAIL" in results.values() else 2 if "SKIP" in results.values() else 0
+
+
 def compare(found, current):
     problems = []
     for repo in REPOS:
@@ -160,6 +224,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--snapshot", type=Path)
     group.add_argument("--live", action="store_true")
+    parser.add_argument("--report", type=Path, help="also check issue report consistency and propagate failures/skips")
     args = parser.parse_args()
     found = document(DOC.read_text(encoding="utf-8"))
     scope = "document only"
@@ -178,10 +243,13 @@ def main():
     opened = sum(s == "open" for s, _, _ in found.values())
     print(f"OK: {len(found)} issues, {opened} open, {len(found)-opened} closed, "
           f"{sum(c for _, c, _ in found.values())} comments ({scope}); not hardware acceptance")
+    if args.report:
+        return verify_report(args.report)
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"issue coverage: {exc}")

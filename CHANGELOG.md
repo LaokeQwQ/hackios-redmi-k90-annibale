@@ -2,9 +2,18 @@
 
 [上游安装包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/latest) · [首次安装](docs/user-guide.md) · [全部发布包](https://github.com/iola1999/hackios-redmi-k90-annibale/releases)
 
-**社区分支 · [v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)（2026-12-24）** 本版只发布源码和测试资料。下方正式版安装和升级步骤不适用于本预览。
+**社区分支 · [v0.3.5-preview.7](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.7)（2026-12-24）** 本版只发布源码和测试资料。下方正式版安装和升级步骤不适用于本预览。
 
 ## 1. 升级说明
+
+### [v0.3.5-preview.7](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.7)（2026-12-24，社区源码预览）
+
+- 复核三个上游仓库的 54 条公开 Issue 和 156 条评论。新增横屏旋转错位 #57，更新关闭状态，逐条列出[本分支证据和剩余验收项](docs/progress/2026-12-24-issue-coverage.md)。支持生成并复查无原始日志的逐项宿主测试报告。
+- 音频：修正听筒模式下 USB 抢占输出、切换后残留音量和瞬时错误引起的持续静音；最后一个麦克风客户端关闭时清除活跃状态。尚未验证实机贴耳音量、麦克风录制和 Type-C 音频。
+- 图形：合入横屏背景方向修正，修复同一表面多个视图间未及时同步的问题。帧率悬浮窗区分忙碌和空闲时间，同时保留功耗页；不把绘制耗时换算的读数当作面板实测刷新率。
+- 储存和设置：合入目录统计和卷标识修订，修正子项读取失败时仍返回完整结果的问题。应用占用列表、电池曲线和屏幕时间均需单独验收。
+- 启动和网络：限制固件映射窗口，不把最后一行 GPU 日志当作重启原因。允许使用者明确选择开放网络，不自动降低已保存网络的安全级别。网页认证仍需按正常流程测试。
+- 打包：校验内核实际链接的无线驱动与启动卷内的 AIR 图形库，拒绝旧构建产物混入。源码、单个对象文件和完整手机镜像是不同的交付物。
 
 ### [v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)（2026-12-24，社区源码预览）
 

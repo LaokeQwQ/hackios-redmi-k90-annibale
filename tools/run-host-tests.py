@@ -108,8 +108,8 @@ def run(repo, path, scratch, env):
     started = time.monotonic()
     try:
         result = subprocess.run(command, cwd=repo, env={**env, "HOST_TESTS_DEVICE_LOG": str(log)},
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                timeout=LONG.get(path.name, TIMEOUT))
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+                                errors="replace", timeout=LONG.get(path.name, TIMEOUT))
         status, output = result.returncode, result.stdout
     except subprocess.TimeoutExpired as exc:
         status, output = "timeout", (exc.stdout or b"").decode(errors="replace")
@@ -146,7 +146,11 @@ def main():
     mode.add_argument("--exact", action="store_true", help="require each listed test and reject skips")
     mode.add_argument("--issue-matrix", action="store_true",
                         help="run every exact host test cited by the issue document; skipped tests are incomplete")
+    parser.add_argument("--issue-report", type=Path, help="write a new log-free JSON file with --issue-matrix")
     args = parser.parse_args()
+    if args.issue_report:
+        if not args.issue_matrix or not args.issue_report.parent.is_dir() or os.path.lexists(args.issue_report):
+            parser.error("--issue-report requires --issue-matrix and a new file in an existing directory")
     results = {}
     if args.issue_matrix:
         if args.filters:
@@ -154,6 +158,8 @@ def main():
         inventory = runpy.run_path(str(ROOT / "tools/issue-coverage.py"))
         try:
             tests, cases = inventory["select_tests"](discover())
+            if args.issue_report:
+                before = inventory["inputs"](cases)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
     elif args.exact:
@@ -199,6 +205,11 @@ def main():
         print("Referenced host evidence only; NO-TEST needs manual review. No device verdict.")
         for label, numbers in inventory["dispositions"](cases, results).items():
             print(f"{label} ({len(numbers)}):", " ".join(f"#{n}" for n in numbers))
+        if args.issue_report and not cleanup.returncode:
+            try:
+                inventory["save_report"](args.issue_report, inventory["report"](cases, results, before))
+            except (OSError, ValueError) as exc:
+                parser.error(f"cannot create issue report: {exc}")
     if (args.issue_matrix or args.exact) and counts["SKIP"] and not failed and not cleanup.returncode:
         return 2
     return 1 if failed or cleanup.returncode else 0
