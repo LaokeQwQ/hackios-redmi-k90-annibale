@@ -20,7 +20,7 @@ KERNEL_OUT = Path("out/xnu12377-local.bin")
 OBJECT = Path("BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837")
 WIFI = Path("xnu-deps/build/ath12k/out/ath12k.o")
 RECEIPT = Path("out/kernel-provenance.json")
-INPUTS = ("xnu/files", "xnu26", "wifi/lx", "tools/mk-ath12k.sh")
+INPUTS = ("xnu/files", "xnu26", "wifi/lx", "tools/mk-ath12k.sh", "tools/ath_build_id.py")
 
 
 def git(repo, *args, env=None):
@@ -112,6 +112,22 @@ def verify_overlays(kernel, src, patched):
     return len(wanted)
 
 
+def check_station(kernel, linked):
+    """Do not accept a new object paired with an older kernel, or the reverse."""
+    tool = kernel / "tools/ath_build_id.py"
+    if not tool.is_file() or tool.is_symlink():
+        raise ValueError("missing station provenance tool")
+    try:
+        value = subprocess.check_output([sys.executable, "-B", str(tool),
+                                         "--object", str(kernel / WIFI), "--kernel", str(linked)],
+                                        text=True, stderr=subprocess.STDOUT, timeout=90).strip()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("station source, object and linked kernel do not agree; rebuild Wi-Fi and XNU") from exc
+    if not re.fullmatch("[0-9a-f]{64}", value):
+        raise ValueError("invalid linked station build ID")
+    return value
+
+
 def record(kernel, src):
     if git(kernel, "status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
         raise ValueError("uncommitted kernel build inputs")
@@ -121,7 +137,8 @@ def record(kernel, src):
     built = digest(src / OBJECT)
     if digest(kernel / KERNEL_OUT) != built:
         raise ValueError("kernel output differs from the linked build object")
-    return {"format": 1, "kernel_commit": git(kernel, "rev-parse", "HEAD").decode().strip(),
+    station = check_station(kernel, src / OBJECT)
+    return {"format": 2, "station_input_id": station, "kernel_commit": git(kernel, "rev-parse", "HEAD").decode().strip(),
             "xnu_base": BASE, "patches": count, "patch_targets": targets, "overlays": overlays,
             "ath12k_sha256": digest(kernel / WIFI), "kernel_sha256": built}
 

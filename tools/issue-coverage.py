@@ -7,6 +7,7 @@ from each repository basename to its records. Neither mode executes issue
 text, writes to GitHub, or treats a closed issue as a passing device test.
 """
 import argparse
+from collections import Counter
 from datetime import datetime
 import json
 from pathlib import Path
@@ -66,7 +67,7 @@ def live(repo):
     return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
 
 
-def reviewed(text, verify_files=True, cases=None):
+def reviewed(text, verify_files=True, cases=None, labels=None):
     found = {}
     for line in text.splitlines():
         if not line.startswith("| [#"):
@@ -81,6 +82,8 @@ def reviewed(text, verify_files=True, cases=None):
         require(status in LABELS and all((title, evidence, check)), f"#{n}: missing status or acceptance evidence")
         require(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", timestamp), f"#{n}: invalid UTC time")
         datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ")
+        if labels is not None:
+            labels[n] = status
         if cases is not None:
             cases[n] = set()
         if verify_files or cases is not None:
@@ -98,12 +101,17 @@ def reviewed(text, verify_files=True, cases=None):
 
 
 def document(text, cases=None):
-    found = reviewed(text, cases=cases)
+    labels = {}
+    found = reviewed(text, cases=cases, labels=labels)
     opened = sum(s == "open" for s, _, _ in found.values())
     comments = sum(c for _, c, _ in found.values())
     expected = (f"**{len(found)} 条 Issue（{opened} 开放、{len(found)-opened} 关闭），"
                 f"{comments} 条评论**")
     require(text.count(expected) == 1, f"missing or stale overview; expected {expected}")
+    counts = Counter(labels.values())
+    scope = (f"**{counts['已接入']} 条已接入、{counts['部分']} 条部分覆盖、"
+             f"{counts['待定位']} 条待定位、{counts['平台限制']} 条平台限制**")
+    require(text.count(scope) == 1, f"missing or stale implementation totals; expected {scope}")
     return found
 
 

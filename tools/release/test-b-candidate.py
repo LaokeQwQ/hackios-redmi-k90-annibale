@@ -138,6 +138,56 @@ class CandidateTest(unittest.TestCase):
 
 
 class KernelTest(unittest.TestCase):
+    def test_station_record_reads_object_and_final_image(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = Path(__file__).resolve().parents[2] / "hackios-xnu-kernel"
+            tool = src / "tools/ath_build_id.py"
+            self.assertTrue(tool.is_file(), "checkout the matching kernel submodule")
+            subprocess.run(["git", "init", "-q", root], check=True)
+            helper = runpy.run_path(str(tool))
+            files = (*helper["INPUTS"][1:], "wifi/lx/src/lx_join.c", "wifi/lx/src/lx_open.h",
+                     "wifi/lx/src/lx_80211.c", "wifi/lx/src/lx_80211.h")
+            for name in files:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if name == "tools/ath_build_id.py":
+                    shutil.copyfile(tool, path)
+                else:
+                    path.write_bytes(b"/* host fixture */\n")
+            subprocess.run(["git", "-C", root, "-c", "core.autocrlf=false", "add", "-f",
+                            "tools", "xnu", "wifi"], check=True)
+            identity = helper["source_id"](root)
+
+            def artifact(kind, source):
+                # Only a section-shaped test record; this cannot boot.
+                data = helper["PREFIX"] + source.encode() + b"\0"
+                length = len(data)
+                return (struct.pack("<8I", 0xfeedfacf, 0x0100000c, 0, kind, 1, 152, 0, 0) +
+                        struct.pack("<II16s4Q4I", 0x19, 152, b"__TEXT", 0, length, 184, length, 7, 5, 1, 0) +
+                        struct.pack("<16s16s2Q8I", b"__const", b"__TEXT", 0, length, 184, 0, 0, 0, 0, 0, 0, 0) + data)
+
+            obj, linked = root / kp.WIFI, root / "test-kernel"
+            obj.parent.mkdir(parents=True)
+            for offset in (0, 1, 2):
+                with self.subTest(stale=offset):
+                    obj.write_bytes(artifact(1, "a" * 64 if offset == 1 else identity))
+                    linked.write_bytes(artifact(2, "a" * 64 if offset == 2 else identity))
+                    if offset:
+                        with self.assertRaisesRegex(ValueError, "do not agree"):
+                            kp.check_station(root, linked)
+                    else:
+                        self.assertEqual(kp.check_station(root, linked), identity)
+            linked.write_bytes(artifact(2, identity))
+            changed = root / "wifi/lx/src/lx_join.c"
+            stamp = changed.stat()
+            changed.write_bytes(b"/* newer source */\n")
+            os.utime(changed, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError, "do not agree"):
+                kp.check_station(root, linked)
+
+
     def test_old_overlay_cannot_survive(self):
         with tempfile.TemporaryDirectory() as tmp:
             kernel, src = Path(tmp) / "port", Path(tmp) / "apple"

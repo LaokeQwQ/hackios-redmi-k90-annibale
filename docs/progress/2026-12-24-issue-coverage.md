@@ -15,7 +15,7 @@
 | --- | --- | ---: | --- | --- | --- | --- | --- |
 | [#2](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/2) | 关闭 | 1 | 默认 Wi-Fi 参数 | 已接入 | 已有 station/MLO/LPI 默认值，`T:make-payload` 核对打包参数 | 从成品回读并冷启扫描；旧包不会自动更新 | 2026-12-02T17:51:26Z |
 | [#3](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/3) | 关闭 | 3 | 新 HyperOS 版本支持 | 平台限制 | 安装前置条件和固件适配不是同一问题 | 记录具体 SKU、系统构建号和支持矩阵，不对未知组合承诺可用 | 2026-12-06T14:31:35Z |
-| [#4](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/4) | 关闭 | 5 | 12 GiB 机型启动分配失败 | 部分 | 原帖反馈恢复；与 #11 的内存上限分开 | 同容量连续冷启，记录最早的分配失败位置 | 2026-12-09T08:16:07Z |
+| [#4](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/4) | 关闭 | 5 | 12 GiB 机型启动分配失败 | 部分 | `K:annibale-ipa-map` 复现未对齐时额外映射 16 KiB；修正为含页对齐最多 4 MiB。原帖已反馈恢复，尚未证明额外一页与最初故障同因 | 同容量连续冷启，记录最早的分配失败位置 | 2026-12-09T08:16:07Z |
 | [#5](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/5) | 关闭 | 2 | 无 SIM 持续搜索 | 已接入 | UIM 状态与等待队列改动，`K:annibale-modem-uim` | 空卡槽冷启观察状态栏和功耗；有卡搜索另测 #7 | 2026-12-24T03:11:53Z |
 | [#6](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/6) | 开放 | 2 | Apple 账户与商店 | 平台限制 | 无原生账户服务可用性证据 | 仅以官方支持的登录结果为准，不模拟身份或签名 | 2026-12-24T02:35:51Z |
 | [#7](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/7) | 开放 | 2 | 蜂窝注册、制式、复位 | 部分 | `K:annibale-modem-nas` 和 `K:annibale-modem-wds` 覆盖消息与数据会话 | 双卡、4G 偏好、信号格、承载切换、复位恢复各自验收，不能用无卡结果替代 | 2026-12-24T02:35:49Z |
@@ -26,20 +26,20 @@
 | [#12](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/12) | 关闭 | 1 | CarPlay 前置条件 | 平台限制 | USB 设备模式、车机配对和无线发现是独立链路；`K:loader-usb-rest` 只测加载器 | 不能把启动菜单 USB 或 UAC 播放算成 CarPlay；缺实际连接证据 | 2026-12-24T02:35:25Z |
 | [#13](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/13) | 关闭 | 6 | 启动黑屏与目录权限 | 已接入 | `R:boot-volume` 和 `U:mkapfs-root-mode` 覆盖严格 umask 与卷根权限 | 回读最终 APFS，逐项对照服务，冷启到桌面；其他黑屏需独立日志 | 2026-12-24T02:38:21Z |
 | [#14](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/14) | 关闭 | 8 | Flutter 应用文字缺失 | 部分 | 字体和图形后端需独立复现；`A:air-texture-usage` 仅覆盖纹理用途 | 在原应用逐页对照，不把视频软解判成文字修复 | 2026-12-15T15:17:43Z |
-| [#15](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/15) | 关闭 | 2 | 首次 Wi-Fi 搜索耗时 | 已接入 | 上游扫描排队及重试已合入，`K:annibale-wifi-scan-queue` | 分别计时上电、扫描、关联、地址分配 | 2026-12-24T03:11:51Z |
+| [#15](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/15) | 关闭 | 2 | 首次 Wi-Fi 搜索耗时 | 已接入 | 扫描排队、信道表及重试，`K:annibale-wifi-scan-queue` 和 `K:annibale-wifi-channels`；不测无线搜索耗时 | 分别计时上电、扫描、关联、地址分配 | 2026-12-24T03:11:51Z |
 | [#16](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/16) | 开放 | 1 | 还原设置后卡进度条 | 待定位 | 未复现还原后的持久卷状态；不能由 #13 推断 | 仅在有独立备份的测试卷复现，检查启动阶段与阻塞服务 | 2026-12-24T02:35:37Z |
 | [#17](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/17) | 关闭 | 1 | 有密码的网络无法加入 | 已接入 | `K:annibale-wifi-join-retry` 与 `K:annibale-wifi-disconnect` | 已知热点与常用路由器重连；网页认证另见 #28 | 2026-12-24T03:11:56Z |
 | [#18](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/18) | 关闭 | 3 | 双卡第二张卡异常 | 部分 | 副卡激活与 UIM 相关修订；`K:annibale-modem-uim` | 双卡交换位置，验证两路来电、短信和默认数据卡 | 2026-12-24T03:11:46Z |
 | [#19](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/19) | 关闭 | 1 | 注册后短时无服务 | 部分 | `K:annibale-modem-nas` 和 `K:annibale-modem-ssr` 仅测状态流转 | 按运营商记录首次注册和失联时点，不能以号码栏推断 | 2026-12-20T00:28:12Z |
 | [#20](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/20) | 关闭 | 14 | 基带启动阶段大块读取 | 已接入 | 包含上游 UFS 长读取与副卡激活改动；`K:annibale-bb-activation` 仅检查激活字段，不覆盖整条 I/O 链 | 原双卡冷启并观察注册稳定性；读请求成功不等于有数据 | 2026-12-24T03:11:49Z |
-| [#21](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/21) | 关闭 | 3 | 选 iOS 后进度条循环 | 待定位 | 上游报告涉及不同 GPU 与视频固件；不能归入单一权限错误 | 核对设备本地固件版本和停顿阶段，不跨机混用固件 | 2026-12-16T09:52:41Z |
+| [#21](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/21) | 关闭 | 3 | 选 iOS 后进度条循环 | 待定位 | `K:adreno8-smmu` 覆盖有无 ATOS 两种分支。当前源码在提示硬件地址转换不可用后继续校验映射；单凭这行日志不能确认重启原因 | 核对设备本地固件版本和停顿阶段，不跨机混用固件 | 2026-12-16T09:52:41Z |
 | [#22](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/22) | 关闭 | 1 | 截屏与 HDR 开关 | 部分 | 截屏行对齐见 #52 的 `K:iosurface-row-policy`；HDR 开关受显示能力和亮度同步限制 | 分开验收相册截图与 HDR，不能强行显示不支持的选项 | 2026-12-24T02:35:10Z |
 | [#23](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/23) | 关闭 | 2 | 下拉等场景 panic | 待定位 | 原帖后续未复现，不代表此分支已修复 | 重复下拉、前后台与息屏唤醒，按首个崩溃栈分类 | 2026-12-24T04:02:32Z |
 | [#24](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/24) | 关闭 | 3 | 已注册但移动数据失败 | 部分 | `K:annibale-modem-wds` 验证数据会话；注册不等于承载已建立 | 关闭 Wi-Fi 后分别验证地址、路由和可达性 | 2026-12-24T03:11:44Z |
 | [#25](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/25) | 关闭 | 2 | 数据尾部仍占用时缩容 | 已接入 | `K:userdata-dual-carve` 检查诊断与停止路径 | 只做合成介质回归；有有效段时必须拒绝，不能跳过保护 | 2026-12-24T02:38:18Z |
 | [#26](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/26) | 开放 | 1 | 亮度长按后切深色卡死 | 待定位 | 现有屏幕电源测试未覆盖此 UI 交互 | 多次切换后校验触控和画面是否同时停顿，保留脱敏栈 | 2026-12-24T02:36:18Z |
-| [#27](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/27) | 关闭 | 0 | 校园网无登录入口（重复） | 待定位 | 和 #28 相同场景，原帖没有同一份关联日志，保留独立编号 | 同 #28，不能因重复关闭就报已解决 | 2026-12-16T14:08:00Z |
-| [#28](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/28) | 开放 | 1 | 网页认证网络登录页 | 待定位 | 原帖显示无密钥关联在 `wifi/lx/src/lx_join.c` 被拒绝，早于 DHCP。旧卷中 `captiveagent` 和系统门户端点已存在；登录页本身尚未定位 | 先验证明确选择开放网络时能正常关联，再分别验收获址、门户提示与用户正常登录。不可把缺密码的受保护网络当成开放网络 | 2026-12-24T02:35:45Z |
+| [#27](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/27) | 关闭 | 0 | 校园网无登录入口（重复） | 部分 | `K:annibale-wifi-open` 覆盖同类开放网络选择。原帖没有 #28 的关联日志，未确认相同根因 | 同 #28，不能因重复关闭就报已解决 | 2026-12-16T14:08:00Z |
+| [#28](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/28) | 开放 | 1 | 网页认证网络登录页 | 部分 | 关联在 DHCP 前被拒。`K:annibale-wifi-open` 和 `K:annibale-wifi-channel` 测明确选择与请求内容；`K:ath12k-build-id`、`R:b-candidate` 只核对构建来源 | 先验证明确选择开放网络时能正常关联，再分别验收获址、门户提示与用户正常登录。不可把缺密码的受保护网络当成开放网络 | 2026-12-24T02:35:45Z |
 | [#29](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/29) | 关闭 | 2 | 停止录屏后无法保存 | 已接入 | 包含上游录屏保存修订，`K:iris-safety` 仅测编解码边界 | 在相册打开并核对音画、时长、帧率；录屏不等于相机录像 | 2026-12-24T02:35:18Z |
 | [#30](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/30) | 关闭 | 1 | 设置锁屏密码无响应 | 部分 | 已包含上游密码设置页面相关修订，不声明 SEP 能力 | 在独立测试设备验证设置、重启与解锁，不修改现有手机密码 | 2026-12-20T02:34:57Z |
 | [#31](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/31) | 开放 | 1 | Type-C 插拔后无声 | 部分 | `K:annibale-usb-host`、`K:annibale-usb-xhci`、`K:annibale-usb-route` 覆盖状态机和回退 | 须验证真实角色切换、DMA、等时传输及拔出后外放；未宣称支持具体耳机 | 2026-12-24T02:35:43Z |
@@ -98,19 +98,31 @@
 
 验收时分别记录首次解锁与下一次冷启动的表现：一是正常放电后电池页面是否能结束加载并出现真实用量；二是储存空间能否列出应用、使用已有应用增加本地数据后占用是否变化；三是屏幕使用时间能否打开、返回并累计一段前台使用。不要用电池百分比、总容量、设置入口替代这些结果。
 
+### 3.3 开放校园网与门户（#27、#28）
+
+#28 的日志显示系统请求的是开放式关联，驱动此前只接收受保护的连接请求，因此在获取地址以前就已经失败。现在仅对用户明确选择、扫描结果完整且为开放式的 2.4 或 5 GHz 基础网络走这一流程。不会保存开放式自动重连配置；受保护的同名网络、认证类型不明、缺少密码或不完整的扫描信息不能触发降级。旧启动卷内已有 `captiveagent` 和系统门户端点，不能据此判断运行时会弹出登录页。
+
+真机应使用允许测试的网络，依次核查关联状态、DHCP 地址与默认路由、系统是否提示网页登录、按页面正常登录后的连接及断开后重新选择。受保护的网络另验正确密码连接以及缺少密码时拒绝连接。这里没有企业网络认证、增强开放网络或 6 GHz 开放网络支持。
+
+### 3.4 启动时的固件映射（#4、#21）
+
+原来的 4 MiB 上限限制了复制的字节数，没有计入起始地址所在页的偏移。在 16 KiB 页的夹具中，旧实现在起点未对齐时请求了 4,210,688 字节。现在先扣除首页偏移，后续窗口按页对齐，复制、清零和流式写入都以实际映射量为准。验证覆盖全部 16,384 种页内偏移的首段边界、五组跨窗口读写顺序、分配失败后重试和 48,660,480 字节的大段分块。没有拿 12 GiB 真机冷启，不能把所有启动循环归因于这个差额。
+
 ## 4. 如何复核是否漏单
 
-检出两个源码子模块后，在顶层运行 `python3 tools/issue-coverage.py` 检查编号、链接、状态、字段和测试路径。安装并配置 GitHub CLI 后运行 `python3 tools/issue-coverage.py --live`，按创建时间分页读取三个仓库的全部公开 Issue 元数据，排除 PR；新增、状态变化、评论数变化或更新时间变化会报错，需人工重读并修订。检查器不读取评论正文、不代替人工核对，也不会自动关闭 Issue。
+检出两个源码子模块后，在顶层运行 `python3 tools/issue-coverage.py` 检查编号、链接、状态、字段、实现分类总数和测试路径。安装并配置 GitHub CLI 后运行 `python3 tools/issue-coverage.py --live`，按创建时间分页读取三个仓库的全部公开 Issue 元数据，排除 PR；新增、状态变化、评论数变化或更新时间变化会报错，需人工重读并修订。检查器不读取评论正文、不代替人工核对，也不会自动关闭 Issue。
 
 离线可用 `python3 tools/issue-coverage.py --snapshot 本地文件.json`。输入为顶层 REST Issue 数组，或以三个仓库名为键的数组字典；单仓输入只核对顶层。源记录和日志仅保留在本地。
 
-## 5. 本版离线结果
+## 5. 各版本离线结果
 
 `python3 tools/run-host-tests.py --issue-matrix` 只运行表格引用且已由宿主测试入口登记的脚本，按精确路径去重。不接受子串筛选。脚本会分别打印测试未通过、未完整运行、已通过、无对应脚本的编号；发生失败返回 1，只有跳过而无其他失败时返回 2。没有测试的条目单列为 `NO-TEST`，不充当通过数。即使全部引用测试都通过，也不能据此关闭 Issue。
 
-本轮三个 K90 上游仓库共核对 53 条，按实现范围分为 **18 条已接入、22 条部分覆盖、7 条待定位、6 条平台限制**。测试与实现范围是两种统计：例如 #40 只验证了扬声器恢复和 Wi-Fi 扫描状态，绝不能作为十个场景全部通过的证据。
+本轮三个 K90 上游仓库共核对 53 条，按实现范围分为 **18 条已接入、24 条部分覆盖、5 条待定位、6 条平台限制**。测试与实现范围是两种统计：例如 #40 只验证了扬声器恢复和 Wi-Fi 扫描状态，绝不能作为十个场景全部通过的证据。
 
-- 在 Linux 兼容编译环境上实际运行表格引用的 53 个测试脚本：51 个通过，2 个因没有 macOS 的 `xcrun` 而失败，0 个跳过。按编号归并，38 条的全部引用脚本通过，#53 有两项失败，14 条无专门引用脚本。
+### 5.1 v0.3.5-preview.6 留档
+
+- 在 Linux 兼容编译环境上实际运行该版表格引用的 53 个测试脚本：51 个通过，2 个因没有 macOS 的 `xcrun` 而失败，0 个跳过。按编号归并，38 条的全部引用脚本通过，#53 有两项失败，14 条无专门引用脚本。
 - #53 的 AIR 采样器、图元、纹理使用和可移植 Metal 状态测试通过；`metal-completion` 和 `metal-shared-event` 仍需在装有 Xcode 的 Mac 上运行。可移植测试不加载 Metal 框架。
 - 更大范围的 214 个宿主脚本中，187 个返回成功，21 个非零退出，6 个明确跳过。包括上面的 53 个，不能相加。非零项集中在 Darwin 框架、ARM 指令集和 Mesa 构建依赖。相机自动曝光、去马赛克和相位对焦三个夹具另在 AArch64 QEMU 上通过，其中去马赛克比较了 2352 行；不改写原始失败数。
 - Windows 另测镜像候选、发布来源及清单工具。独立检查已拒绝旧候选内核和陈旧蓝牙覆盖文件。标准与本地 M3E 引导器各运行 14 项启动安全测试；二者都不是完整的 K90 系统镜像。

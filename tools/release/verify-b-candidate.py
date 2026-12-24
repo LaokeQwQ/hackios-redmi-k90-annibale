@@ -184,7 +184,8 @@ def verify(image, baseline_image, loader, src, standalone):
     require(kp.digest(image) == sha(raw), "image changed during verification")
     return {"candidate_only": True, "image_sha256": sha(raw), "kernel_type": key,
             "inputs": expected, "apfs_entries": len(listing) + 1, "trials": list(TRIALS),
-            "kernel_commit": linked["kernel_commit"], "loader_version": version}
+            "kernel_commit": linked["kernel_commit"], "station_input_id": linked["station_input_id"],
+            "loader_version": version}
 
 
 def main():

@@ -152,6 +152,10 @@ python3 hackios-xnu-kernel/tools/reseal-loader-img.py \
 
 以下只核验本机文件，不写入手机。在约定 A 为 HyperOS、B 为本机开发目标时，切勿根据旧文件名猜分区。先按上文准备完整的 Git 工作树、原始输入和工具链。在构建机设置正确的 `XNU26_SRC`、`LOADER_IMAGE`，以 `tools/release/build-all.sh kernel userland mesa package` 重建内核、用户态和启动卷，勿沿用旧的链接产物。脚本在编译前检查补丁来源，成功后记录结果。单独复核内核时执行 `python3 tools/release/kernel_provenance.py check`。直接调用 `build-release.py` 时，`--kernel` 也必须与同一构建记录匹配。更换修订后若存在额外补丁或已删除的覆盖文件，请另用全新 XNU 构建树，保留原有输入供对照。
 
+新版内核构建记录使用格式 2。请从同一份干净检出构建，不要复用历史版本的 `ath12k.o` 或构建记录。构建工具会比较驱动输入标识、可重定位对象与内核中实际链接的标识；只改文件时间不会更新标识。这个检查用于发现本地旧产物混用，不是签名，也不说明驱动已经在手机上运行。
+
+如需单独验收原生框架，可在本机执行 `python3 tools/run-host-tests.py --exact hackios-xnu-kernel/tools/tests/test-metal-completion.py hackios-xnu-kernel/tools/tests/test-metal-shared-event.py`。`--exact` 要求使用顶层相对路径，漏检出、重名、跳过和失败都会返回非零。完整原生补测列表见 [macOS 工作流](../.github/workflows/k90-macos.yml)。它只用指定提交和两个源码指针，不需要手机、不包含系统镜像，也不会上传构建产物。
+
 标准 loader 与本机 M3E 变体不同。上一节的标准构建不能仅改版本号充当 M3E。以下步骤只适用于另有当前版本 M3E 构建、已知可启动的本机旧镜像和完整本机构建记录的开发者。用同一源码修订生成的 M3E EFI、独立载荷和候选文件，设置为实际绝对路径后执行：
 
 ```sh

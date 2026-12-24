@@ -20,6 +20,7 @@ and the kernel-flag build of test_mc_ce_crypto.py; APFS_IMAGE enables the image 
 tools/apfs/run-tests.sh.
 
 Usage: python3 tools/run-host-tests.py [SUBSTRING ...]   (run the tests whose path contains one)
+       python3 tools/run-host-tests.py --exact PATH [...]  (all paths required; skips fail)
 """
 import argparse
 import os
@@ -118,10 +119,24 @@ def run(repo, path, scratch, env):
     return status, output, elapsed
 
 
+def exact_tests(known, names):
+    """Do not silently reduce a CI job when a script is moved or a submodule is missing."""
+    required = set(names)
+    if not required or len(required) != len(names):
+        raise ValueError("pass one or more distinct, repository-relative test paths")
+    selected = [(r, p) for r, p in known if p.relative_to(ROOT).as_posix() in required]
+    matched = {p.relative_to(ROOT).as_posix() for _, p in selected}
+    if matched != required or len(selected) != len(required):
+        raise ValueError("missing or duplicated test; check paths and pinned submodules")
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("filters", nargs="*", metavar="SUBSTRING")
-    parser.add_argument("--issue-matrix", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--exact", action="store_true", help="require each listed test and reject skips")
+    mode.add_argument("--issue-matrix", action="store_true",
                         help="run every exact host test cited by the issue document; skipped tests are incomplete")
     args = parser.parse_args()
     results = {}
@@ -132,6 +147,11 @@ def main():
         try:
             tests, cases = inventory["select_tests"](discover())
         except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    elif args.exact:
+        try:
+            tests = exact_tests(discover(), args.filters)
+        except ValueError as exc:
             parser.error(str(exc))
     else:
         tests = [(repo, path) for repo, path in discover()
@@ -171,8 +191,8 @@ def main():
         print("Referenced host evidence only; NO-TEST needs manual review. No device verdict.")
         for label, numbers in inventory["dispositions"](cases, results).items():
             print(f"{label} ({len(numbers)}):", " ".join(f"#{n}" for n in numbers))
-        if counts["SKIP"] and not failed and not cleanup.returncode:
-            return 2
+    if (args.issue_matrix or args.exact) and counts["SKIP"] and not failed and not cleanup.returncode:
+        return 2
     return 1 if failed or cleanup.returncode else 0
 
 

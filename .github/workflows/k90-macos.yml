@@ -1,0 +1,99 @@
+name: K90 macOS checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'k90/mac-check/**'
+
+# Public source only. No Actions credentials, devices, firmware or artifacts.
+permissions: {}
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      CC: clang
+      CXX: clang++
+    steps:
+      - name: Fetch the exact public tree and its two source gitlinks
+        id: sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init -q .
+          git fetch -q --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for repo in hackios-xnu-kernel hackios-xnu-userland; do
+            revision=$(git rev-parse "HEAD:$repo")
+            git submodule update --init --depth 1 -- "$repo"
+            test "$(git -C "$repo" rev-parse HEAD)" = "$revision"
+            echo "$repo: $revision"
+          done
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          python3 -V
+      - name: Metal completion and events (issue 53)
+        run: |
+          python3 tools/run-host-tests.py --exact \
+            hackios-xnu-kernel/tools/tests/test-metal-completion.py \
+            hackios-xnu-kernel/tools/tests/test-metal-shared-event.py
+      - name: Native presentation and display contracts
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        run: |
+          python3 tools/run-host-tests.py --exact \
+            hackios-xnu-kernel/tools/tests/test-annibale-perf2.py \
+            hackios-xnu-kernel/tools/tests/test-fb-flip-rows.py \
+            hackios-xnu-kernel/tools/tests/test-iosurface-bridge.py \
+            hackios-xnu-kernel/tools/tests/test-iosurface-packed.py \
+            hackios-xnu-kernel/tools/tests/test-metal-console-pacing.py \
+            hackios-xnu-kernel/tools/tests/test-metal-damage-probe.py \
+            hackios-xnu-kernel/tools/tests/test-metal-format94.py \
+            hackios-xnu-kernel/tools/tests/test-metal-rotation-resolve.py \
+            hackios-xnu-kernel/tools/tests/test-rg16-surface.py
+      - name: Audio, capture, sensor and scene contracts
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        run: |
+          python3 tools/run-host-tests.py --exact \
+            hackios-xnu-userland/tools/tests/test-audio-plugin.py \
+            hackios-xnu-userland/tools/tests/test-camera-device-ios26.py \
+            hackios-xnu-userland/tools/tests/test-camera-isp-ae.py \
+            hackios-xnu-userland/tools/tests/test-camera-isp-demosaic.py \
+            hackios-xnu-userland/tools/tests/test-camera-pdaf.py \
+            hackios-xnu-userland/tools/tests/test-camera-still-pool.py \
+            hackios-xnu-userland/tools/tests/test-camera-worker-rt.py \
+            hackios-xnu-userland/tools/tests/test-input26-als-fields.py \
+            hackios-xnu-userland/tools/tests/test-input26-environment.py \
+            hackios-xnu-userland/tools/tests/test-input26-hid-queue.py \
+            hackios-xnu-userland/tools/tests/test-input26-motion.py \
+            hackios-xnu-userland/tools/tests/test-input26-proximity.py \
+            hackios-xnu-userland/tools/tests/test-sb-scene-diagnostics.py \
+            hackios-xnu-userland/tools/tests/test-video-decode-test.py
+      - name: Firmware window tests and explicit station policy
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        run: |
+          python3 tools/run-host-tests.py --exact \
+            tools/tests/test-host-selection.py \
+            tools/tests/test-issue-coverage.py \
+            tools/release/test-b-candidate.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-ipa-map.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-wifi-open.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-wifi-channel.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-wifi-channels.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-wifi-scan-state.py \
+            hackios-xnu-kernel/tools/tests/test-ath12k-build-id.py
+      - name: Build and verify the ARM64 Wi-Fi relocatable object
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        working-directory: hackios-xnu-kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/mk-ath12k.sh
+          object=xnu-deps/build/ath12k/out/ath12k.o
+          python3 tools/ath_build_id.py --object "$object"
+          shasum -a 256 "$object"
