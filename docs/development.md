@@ -154,7 +154,9 @@ python3 hackios-xnu-kernel/tools/reseal-loader-img.py \
 
 新版内核构建记录使用格式 2。请从同一份干净检出构建，不要复用历史版本的 `ath12k.o` 或构建记录。构建工具会比较驱动输入标识、可重定位对象与内核中实际链接的标识；只改文件时间不会更新标识。这个检查用于发现本地旧产物混用，不是签名，也不说明驱动已经在手机上运行。
 
-如需单独验收原生框架，可在本机执行 `python3 tools/run-host-tests.py --exact hackios-xnu-kernel/tools/tests/test-metal-completion.py hackios-xnu-kernel/tools/tests/test-metal-shared-event.py`。`--exact` 要求使用顶层相对路径，漏检出、重名、跳过和失败都会返回非零。完整原生补测列表见 [macOS 工作流](../.github/workflows/k90-macos.yml)。它只用指定提交和两个源码指针，不需要手机、不包含系统镜像，也不会上传构建产物。
+如需单独验收原生框架，可在本机执行 `python3 tools/run-host-tests.py --exact hackios-xnu-kernel/tools/tests/test-metal-completion.py hackios-xnu-kernel/tools/tests/test-metal-shared-event.py`。`--exact` 要求使用顶层相对路径，漏检出、重名、跳过和失败都会返回非零。完整原生补测列表见 [macOS 工作流](../.github/workflows/k90-macos.yml)。项目源码固定到顶层提交和两个子仓库指针。工作流不需要手机或系统镜像，不上传构建产物。
+
+原生纹理和着色器测试会另外下载校验值固定的 Mesa 26.2.5 源码，在临时环境使用 LLVM、Meson 和 Xcode。要在本地复测，先执行用户态仓库的 `bash tools/air/mk-replay.sh`。构建和测试须使用相同的 `AIR_HOST_DIR`（默认 `build/mesa-host-replay`）。测试按脚本和补丁的实际摘要配对源码与静态库，并检查 AIR 目录指向当前检出；不能将其他检出、旧补丁或同名压缩包作为本轮的编译结果。
 
 标准 loader 与本机 M3E 变体不同。上一节的标准构建不能仅改版本号充当 M3E。以下步骤只适用于另有当前版本 M3E 构建、已知可启动的本机旧镜像和完整本机构建记录的开发者。用同一源码修订生成的 M3E EFI、独立载荷和候选文件，设置为实际绝对路径后执行：
 

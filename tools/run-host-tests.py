@@ -131,6 +131,14 @@ def exact_tests(known, names):
     return selected
 
 
+def failure_lines(output):
+    """Keep the first diagnostic, not just a traceback and compiler command."""
+    lines = output.rstrip().splitlines()
+    if len(lines) <= 50:
+        return lines
+    return lines[:20] + [f"... {len(lines) - 50} lines omitted ..."] + lines[-30:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("filters", nargs="*", metavar="SUBSTRING")
@@ -182,7 +190,7 @@ def main():
             print(f"{verdict} {elapsed:6.1f}s {name}" + (f"  ({detail})" if detail else ""), flush=True)
             if verdict == "FAIL":
                 failed.append(name)
-                print("\n".join(f"    {line}" for line in output.rstrip().splitlines()[-30:]), flush=True)
+                print("\n".join(f"    {line}" for line in failure_lines(output)), flush=True)
     print(f"\n{counts['PASS']} passed, {counts['SKIP']} skipped, {counts['FAIL']} failed")
     for name in failed:
         print(f"FAIL {name}")

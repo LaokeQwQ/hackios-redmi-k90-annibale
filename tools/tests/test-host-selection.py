@@ -37,6 +37,16 @@ class ExactTests(unittest.TestCase):
         self.assertIn("hackios-xnu-kernel/tools/tests/test-metal-shared-event.py", names)
         self.assertEqual(len(select(runner["discover"](), names)), len(names))
 
+    def test_first_build_error_and_last_failure_are_visible(self):
+        lines = [str(i) for i in range(60)]
+        excerpts = runner["failure_lines"]
+        self.assertEqual(excerpts(""), [])
+        self.assertEqual(excerpts("\n".join(lines[:50])), lines[:50])
+        report = excerpts("\n".join(lines))
+        self.assertEqual(report[:20], lines[:20])
+        self.assertEqual(report[-30:], lines[-30:])
+        self.assertEqual(report[20], "... 10 lines omitted ...")
+
     def test_exit_status(self):
         for codes, cleanup, want in (((0, 0), 0, 0), ((0, 77), 0, 2), ((0, 0), 1, 1),
                                       ((77, 1), 0, 1), (("device", 0), 0, 1),

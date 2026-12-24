@@ -41,6 +41,7 @@ jobs:
       - name: Metal completion and events (issue 53)
         run: |
           python3 tools/run-host-tests.py --exact \
+            hackios-xnu-kernel/tools/tests/test-metal-phase-fixture.py \
             hackios-xnu-kernel/tools/tests/test-metal-completion.py \
             hackios-xnu-kernel/tools/tests/test-metal-shared-event.py
       - name: Native presentation and display contracts
@@ -55,7 +56,8 @@ jobs:
             hackios-xnu-kernel/tools/tests/test-metal-damage-probe.py \
             hackios-xnu-kernel/tools/tests/test-metal-format94.py \
             hackios-xnu-kernel/tools/tests/test-metal-rotation-resolve.py \
-            hackios-xnu-kernel/tools/tests/test-rg16-surface.py
+            hackios-xnu-kernel/tools/tests/test-rg16-surface.py \
+            hackios-xnu-kernel/tools/tests/test-wrapped-surface.py
       - name: Audio, capture, sensor and scene contracts
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         run: |
@@ -73,7 +75,8 @@ jobs:
             hackios-xnu-userland/tools/tests/test-input26-motion.py \
             hackios-xnu-userland/tools/tests/test-input26-proximity.py \
             hackios-xnu-userland/tools/tests/test-sb-scene-diagnostics.py \
-            hackios-xnu-userland/tools/tests/test-video-decode-test.py
+            hackios-xnu-userland/tools/tests/test-video-decode-test.py \
+            hackios-xnu-userland/tools/mesa/tests/test-air-replay-inputs.py
       - name: Firmware window tests and explicit station policy
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         run: |
@@ -97,3 +100,42 @@ jobs:
           object=xnu-deps/build/ath12k/out/ath12k.o
           python3 tools/ath_build_id.py --object "$object"
           shasum -a 256 "$object"
+      - name: Verify the pinned Mesa headers for display and texture tests
+        id: mesa
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=hackios-xnu-kernel/xnu-deps/build/mesa
+          archive="$dir/mesa-26.2.5.tar.xz"
+          mkdir -p "$dir"
+          curl --retry 3 --max-time 150 -fLSs "https://archive.mesa3d.org/mesa-26.2.5.tar.xz" -o "$archive"
+          echo "794b3d1729075dae7ebd47c7283b7ca0cdb5dec668f7f11cc0a5d82f6138a0a5  $archive" | shasum -a 256 -c -
+          tar -xJf "$archive" -C "$dir" mesa-26.2.5/include
+      - name: Texture lock and format checks with thread and memory sanitizers
+        if: ${{ !cancelled() && steps.mesa.outcome == 'success' }}
+        run: |
+          python3 tools/run-host-tests.py --exact \
+            hackios-xnu-userland/tools/mesa/tests/test-air-rwa-lock-narrowing.py
+      - name: Native Metal compiler and CPU rasterizer replay
+        if: ${{ !cancelled() && steps.mesa.outcome == 'success' }}
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          set -euo pipefail
+          python=python3
+          if command -v python3.13 >/dev/null; then python=python3.13; fi
+          "$python" -m venv "$RUNNER_TEMP/mesa-python"
+          source "$RUNNER_TEMP/mesa-python/bin/activate"
+          python3 -m pip install --disable-pip-version-check 'meson==1.9.1' 'Mako==1.3.10' 'PyYAML==6.0.3' 'packaging==25.0'
+          for tool in llvm bison flex ninja zstd; do
+            if ! test -d "$(brew --prefix "$tool")/bin"; then brew install "$tool"; fi
+            export PATH="$(brew --prefix "$tool")/bin:$PATH"
+          done
+          bash hackios-xnu-userland/tools/air/mk-replay.sh
+          python3 tools/run-host-tests.py --exact \
+            hackios-xnu-userland/tools/mesa/tests/test-air-argbuf-unused.py \
+            hackios-xnu-userland/tools/mesa/tests/test-air-nircache.py \
+            hackios-xnu-userland/tools/mesa/tests/test-air-frag-depth-store-filter.py
