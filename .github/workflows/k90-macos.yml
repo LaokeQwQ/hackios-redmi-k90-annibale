@@ -6,8 +6,8 @@ on:
       runner:
         description: Apple host architecture
         type: choice
-        options: [macos-15-intel, macos-15]
-        default: macos-15-intel
+        options: [macos-26, macos-15-intel, macos-15]
+        default: macos-26
   push:
     branches:
       - 'k90/mac-check/**'
@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   native:
-    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-26' }}
     timeout-minutes: 35
     env:
       PYTHONDONTWRITEBYTECODE: '1'
@@ -57,6 +57,10 @@ jobs:
         run: |
           python3 tools/run-host-tests.py --exact \
             hackios-xnu-kernel/tools/tests/test-annibale-perf2.py \
+            hackios-xnu-kernel/tools/tests/test-framebuffer-overlay.py \
+            hackios-xnu-kernel/tools/tests/test-framebuffer-usage.py \
+            hackios-xnu-kernel/tools/tests/test-iomfb-selectors.py \
+            hackios-xnu-kernel/tools/tests/test-iomfb-screen-off.py \
             hackios-xnu-kernel/tools/tests/test-fb-flip-rows.py \
             hackios-xnu-kernel/tools/tests/test-iosurface-bridge.py \
             hackios-xnu-kernel/tools/tests/test-iosurface-packed.py \
@@ -72,6 +76,12 @@ jobs:
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         run: |
           python3 tools/run-host-tests.py --exact \
+            hackios-xnu-kernel/tools/tests/test-annibale-mic.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-mic-transport.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-usb-route.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-usb-xhci.py \
+            hackios-xnu-kernel/tools/tests/test-annibale-usb-host.py \
+            hackios-xnu-userland/tools/tests/test-audio-codec-input.py \
             hackios-xnu-kernel/tools/tests/test-annibale-receiver-route.py \
             hackios-xnu-userland/tools/tests/test-audio-recovery.py \
             hackios-xnu-userland/tools/tests/test-audio-plugin.py \
@@ -106,6 +116,12 @@ jobs:
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-channels.py \
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-scan-state.py \
             hackios-xnu-kernel/tools/tests/test-ath12k-build-id.py
+      - name: Check synthetic logarchive metadata without collecting host logs
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        run: |
+          python3 tools/k90auto/tests/test-build-logarchive.py \
+            BuildLogarchiveTest.test_catalog_extends_only_its_own_boot \
+            BuildLogarchiveTest.test_macho_uuidtext_format_from_compiled_binary
       - name: Verify FSID lookup against the two pinned XNU sources
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         shell: bash
