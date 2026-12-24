@@ -38,6 +38,7 @@ import zlib
 import package_bluetooth
 import package_video
 import package_root
+import air_inputs
 import package_diagnostics as diagnostics
 
 HERE = Path(__file__).resolve().parent        # tools/k90auto/
@@ -703,19 +704,14 @@ def main():
     annsh, orientd = input26.with_name("annsh"), input26.with_name("orientd")
     assert air.is_file(), (f"{air} is missing; tools/k90auto/build-air.py writes it and signs it, "
                            "and ninja alone does not")
-    assert AIR_RECORD.is_file(), "AIR build record is missing; run tools/k90auto/build-air.py"
-    record = json.loads(AIR_RECORD.read_text())
-    got = sha(air)
-    assert got == record["library_sha256"], (
-        f"the AIR library here is {got[:16]}, but the last build-air.py run made "
-        f"{record['library_sha256'][:16]}; run tools/k90auto/build-air.py")
-    assert sha(SRC_ROOT / "tools/userland-driver/air_metal_reflection.h") == record.get(
-        "tree_sha256:air_metal_reflection.h"), (
-        "driver reflection ABI differs from the AIR build; run tools/k90auto/build-air.py")
-    air_source = record.get("source_sha256:air_metal.c")
-    # Record every copied source and build-tree digest for the library used by this image.
-    air_sources = {key: value for key, value in record.items()
-                   if str(key).startswith(("source_sha256:", "tree_sha256:"))}
+    if not AIR_RECORD.is_file():
+        raise ValueError("AIR build record is missing; run tools/k90auto/build-air.py")
+    record = json.loads(AIR_RECORD.read_bytes())
+    air_sources = air_inputs.check_build(
+        SRC_ROOT / "tools/mesa/air", AIR_RECORD.parent / "mesa-26.2.5/src/compiler/air", air, record, HERE)
+    if sha(SRC_ROOT / "tools/userland-driver/air_metal_reflection.h") != air_sources["tree_sha256:air_metal_reflection.h"]:
+        raise ValueError("driver reflection ABI differs from the AIR build; run tools/k90auto/build-air.py")
+    air_source = air_sources["source_sha256:air_metal.c"]
     # The ninja build leaves the library unsigned, and dyld refuses it: the image then boots,
     # composits on the CPU and records plausible frame times with no GPU submission at all.
     signed = subprocess.run(["/usr/bin/codesign", "-dv", str(air)], capture_output=True, text=True)
@@ -1088,6 +1084,8 @@ def main():
         assert hashlib.sha256(bodies[name]).hexdigest() == sha(path), name
 
     driver_sha, air_sha = sha(driver), sha(air)
+    if air_sha != record["library_sha256"] or sha(installed_air) != air_sha:
+        raise ValueError("AIR library changed during staging")
 
     report = {
         "base": str(BASE.relative_to(SRC_ROOT)), "base_root_sha256": protected[str(base_image)],
@@ -1099,6 +1097,10 @@ def main():
         "userland_sha256": sha(userland), "userland_bytes": userland.stat().st_size,
         "inject_source_sha256": sha(SRC_ROOT / "userland/src/inject/inject.c"),
         "air_sources": air_sources,
+        "air_input_id": record["air_input_id"],
+        "air_patches_sha256": record["patches_sha256"],
+        "air_inputs_sha256": record["inputs_sha256"],
+        "build_air_sha256": record["builder_sha256"],
         # Every source this pack read, with its sha256: shim, driver, probe, AIR, and the kernel commit
         # is in `kernel` below. Without this section a round cannot be asked which code it ran.
         "sources": sources,

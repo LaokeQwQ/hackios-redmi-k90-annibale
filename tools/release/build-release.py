@@ -44,6 +44,7 @@ sys.path.insert(0, str(REPO / "tools/k90auto"))
 sys.path.insert(0, str(REPO / "hackios-xnu-userland/tools/apfs"))
 import kernel_provenance  # noqa: E402
 import package_root  # noqa: E402
+import air_inputs  # noqa: E402
 import localfiles  # noqa: E402
 from localfiles import file_sha256 as digest  # noqa: E402
 
@@ -349,6 +350,10 @@ def verify_app_pack(packed, source_root):
         raise SystemExit(f"{manifest}: {exc}; {rebuild}") from exc
     for key, name in binaries.items():
         require(packed / "root" / name.lstrip("/"), record, key)
+    try:
+        air_inputs.check_pack(source_root, record, packed / "root" / package_root.AIR.lstrip("/"))
+    except ValueError as exc:
+        raise SystemExit(f"{manifest}: {exc}; {rebuild}") from exc
     for rel in metal_sources:
         require(source_root / "hackios-xnu-kernel" / rel, record["sources"], rel)
     inputs = ["userland/compile_targets.py", "userland/src/apps/annsh.c", "userland/src/apps/orientd.c",

@@ -11,6 +11,7 @@ ROOT_MODE = 0o755
 METAL_SOURCES = ("tools/userland-driver/annibalemetal.m", "tools/userland-driver/annibaledrawable.m")
 AUDIO_INPUTS = (
     "userland/src/services/audio_plugin.c",
+    "userland/src/services/audio_plugin_output.inc",
     "userland/src/services/audio_plugin_actuator.inc",
     "userland/src/services/audio_plugin_codec.inc",
     "userland/src/services/annibale_audio.h",

@@ -2,6 +2,12 @@ name: K90 macOS checks
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Apple host architecture
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
   push:
     branches:
       - 'k90/mac-check/**'
@@ -11,7 +17,7 @@ permissions: {}
 
 jobs:
   native:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 35
     env:
       PYTHONDONTWRITEBYTECODE: '1'
@@ -35,7 +41,9 @@ jobs:
             test "$(git -C "$repo" rev-parse HEAD)" = "$revision"
             echo "$repo: $revision"
           done
-          test "$(uname -m)" = arm64
+          machine=$(uname -m)
+          echo "native test CPU: $machine; device object target: arm64"
+          case "$machine" in arm64|x86_64) ;; *) exit 1 ;; esac
           xcodebuild -version
           python3 -V
       - name: Metal completion and events (issue 53)
@@ -55,6 +63,8 @@ jobs:
             hackios-xnu-kernel/tools/tests/test-metal-console-pacing.py \
             hackios-xnu-kernel/tools/tests/test-metal-damage-probe.py \
             hackios-xnu-kernel/tools/tests/test-metal-format94.py \
+            hackios-xnu-kernel/tools/tests/test-metal-rotation-storage.py \
+            hackios-xnu-userland/tools/mesa/tests/test-air-surface-alias.py \
             hackios-xnu-kernel/tools/tests/test-metal-rotation-resolve.py \
             hackios-xnu-kernel/tools/tests/test-rg16-surface.py \
             hackios-xnu-kernel/tools/tests/test-wrapped-surface.py
@@ -62,6 +72,8 @@ jobs:
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         run: |
           python3 tools/run-host-tests.py --exact \
+            hackios-xnu-kernel/tools/tests/test-annibale-receiver-route.py \
+            hackios-xnu-userland/tools/tests/test-audio-recovery.py \
             hackios-xnu-userland/tools/tests/test-audio-plugin.py \
             hackios-xnu-userland/tools/tests/test-camera-device-ios26.py \
             hackios-xnu-userland/tools/tests/test-camera-isp-ae.py \
@@ -83,6 +95,10 @@ jobs:
           python3 tools/run-host-tests.py --exact \
             tools/tests/test-host-selection.py \
             tools/tests/test-issue-coverage.py \
+            tools/k90auto/tests/test-air-identity.py \
+            tools/k90auto/tests/test-air-linked-tag.py \
+            tools/k90auto/tests/test-package-services.py \
+            hackios-xnu-kernel/tools/tests/test-apfs-ioctl.py \
             tools/release/test-b-candidate.py \
             hackios-xnu-kernel/tools/tests/test-annibale-ipa-map.py \
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-open.py \
@@ -90,6 +106,21 @@ jobs:
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-channels.py \
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-scan-state.py \
             hackios-xnu-kernel/tools/tests/test-ath12k-build-id.py
+      - name: Verify FSID lookup against the two pinned XNU sources
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=hackios-xnu-kernel/xnu-src/xnu-12377.121.6/bsd/vfs
+          upstream=https://raw.githubusercontent.com/apple-oss-distributions/xnu/ac9718fb1af618d5ce8678d0dc6e8a58f252216f/bsd/vfs
+          mkdir -p "$out"
+          for source in vfs_lookup.c vfs_subr.c; do
+            curl -fLSs --retry 3 --max-time 60 "$upstream/$source" -o "$out/$source"
+          done
+          echo "7060ff859ec9d2938d87d88fc4fd1b560aeaa176ddbb0878e8c244c367eaae53  $out/vfs_lookup.c" | shasum -a 256 -c -
+          echo "75ffa35def63c2f3a4d815dce2c147717f90e5ca6518a1970058c380aa192738  $out/vfs_subr.c" | shasum -a 256 -c -
+          python3 tools/run-host-tests.py --exact \
+            hackios-xnu-kernel/tools/tests/test-fsid-lookup.py
       - name: Build and verify the ARM64 Wi-Fi relocatable object
         if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
         working-directory: hackios-xnu-kernel
@@ -129,7 +160,7 @@ jobs:
           if command -v python3.13 >/dev/null; then python=python3.13; fi
           "$python" -m venv "$RUNNER_TEMP/mesa-python"
           source "$RUNNER_TEMP/mesa-python/bin/activate"
-          python3 -m pip install --disable-pip-version-check 'meson==1.9.1' 'Mako==1.3.10' 'PyYAML==6.0.3' 'packaging==25.0'
+          python3 -m pip install --disable-pip-version-check 'meson==1.12.1' 'Mako==1.3.10' 'PyYAML==6.0.3' 'packaging==25.0'
           for tool in llvm bison flex ninja zstd; do
             if ! test -d "$(brew --prefix "$tool")/bin"; then brew install "$tool"; fi
             export PATH="$(brew --prefix "$tool")/bin:$PATH"

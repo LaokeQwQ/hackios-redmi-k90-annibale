@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +11,8 @@ HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("build_release", HERE / "build-release.py")
 BR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BR)
+sys.path.insert(0, str(HERE.parent / "k90auto/tests"))
+from air_tag_fixture import tag_fixture  # noqa: E402
 
 
 class BuildReleaseProvenanceTest(unittest.TestCase):
@@ -93,6 +96,19 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             sources[annsh_src] = fixture(checkout / "hackios-xnu-userland" / annsh_src, b"command mailbox source")
             builder = "userland/compile_targets.py"
             sources[builder] = fixture(checkout / "hackios-xnu-userland" / builder, b"input service target")
+            air_dir = checkout / "hackios-xnu-userland/tools/mesa/air"
+            air_sources = {}
+            for name in BR.air_inputs.FILES:
+                path = fixture(air_dir / name, name.encode())
+                for kind in ("source", "tree"):
+                    air_sources[f"{kind}_sha256:{name}"] = BR.digest(path)
+            fixture(air_dir.parent / "rebase-26/test.patch", b"patch")
+            fixture(air_dir.parent / "frontend.patch", b"frontend")
+            fixture(driver / "tools/userland-driver/air_metal_reflection.h", b"air_metal_reflection.h")
+            air_id = BR.air_inputs.input_id(air_sources, BR.air_inputs.patches_digest(air_dir.parent))
+            runtime["air_sha256"].write_bytes(tag_fixture(air_id))
+            air_builder = fixture(checkout / "tools/k90auto/build-air.py", b"AIR builder")
+            air_checks = fixture(checkout / "tools/k90auto/air_inputs.py", b"AIR source list")
             manifest = packed / "manifest.json"
 
             def record():
@@ -108,10 +124,25 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
                     "package_script_sha256": BR.digest(package),
                     "package_video_sha256": BR.digest(video),
                     "package_root_sha256": BR.digest(checks),
+                    "build_air_sha256": BR.digest(air_builder),
+                    "air_inputs_sha256": BR.digest(air_checks),
+                    "air_source_sha256": air_sources["source_sha256:air_metal.c"],
+                    "air_sources": air_sources,
+                    "air_input_id": air_id,
+                    "air_patches_sha256": BR.air_inputs.patches_digest(air_dir.parent),
                     "sources": {name: BR.digest(path) for name, path in sources.items()},
                 }))
 
             record()
+            BR.verify_app_pack(packed, checkout)
+            for stale_path in (air_dir / "air_metal_texture.inc", air_dir / "air_metal_resource_private.h",
+                               air_dir.parent / "rebase-26/test.patch", air_builder, air_checks):
+                with self.subTest(changed=stale_path.name):
+                    old = stale_path.read_bytes()
+                    stale_path.write_bytes(b"new source with previous library")
+                    with self.assertRaisesRegex(SystemExit, "AIR|Mesa"):
+                        BR.verify_app_pack(packed, checkout)
+                    stale_path.write_bytes(old)
             BR.verify_app_pack(packed, checkout)
             app_net = sources["userland/src/inject/inject_app_network.inc"]
             app_net.write_bytes(b"current network hook source")

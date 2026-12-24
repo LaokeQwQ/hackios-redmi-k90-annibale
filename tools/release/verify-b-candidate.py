@@ -185,6 +185,7 @@ def verify(image, baseline_image, loader, src, standalone):
     return {"candidate_only": True, "image_sha256": sha(raw), "kernel_type": key,
             "inputs": expected, "apfs_entries": len(listing) + 1, "trials": list(TRIALS),
             "kernel_commit": linked["kernel_commit"], "station_input_id": linked["station_input_id"],
+            "air_input_id": record["air_input_id"], "air_sha256": record["air_sha256"],
             "loader_version": version}
 
 
