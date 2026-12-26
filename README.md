@@ -10,11 +10,11 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[v0.3.5-preview.7 · 源码预览](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.7)**　[54 条上游 Issue 逐项核对](docs/progress/2026-12-24-issue-coverage.md)　[更新日志](CHANGELOG.md)
+**[当前公开版：v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)**　[63 条上游 Issue 实时核查](docs/progress/2026-12-24-issue-coverage.md)　[更新日志](CHANGELOG.md)
 
-这版把听筒从 USB 播放切换中分离，修复音量写入临时失败后持续无声、麦克风关闭后仍被驱动判为活动的问题。同步了横屏画面、APFS 目录统计和帧率悬浮窗的上游改动，保留本分支的功耗页。还修正了多个图形视图间读取旧像素、未对齐的固件映射超过分块上限和明确选择开放 Wi-Fi 时无法关联的问题。
+本地正在审核后续源码；尚未推送为 main 或发布新 Release。最新上游清单为 63 条 Issue，逐条记录本 fork 代码证据、缺口和设备验收条件。
 
-本版只发布源码和验证记录，**不含刷机包**。54 条中，相关代码已接入 21 条、部分覆盖 25 条、待定位 3 条、另有 5 条平台限制。这不是手机实测通过数。录像保存、设置里的三个统计页、蓝牙长播等仍需真机复测。[旧 M3E 候选](docs/progress/2026-12-22-b-candidate.md)沿用 v0.3.4 内核，不能验证新驱动；[构建指南](docs/development.md)说明如何核对内核、图形库和启动卷。
+当前公开的 preview.6 只发布源码和验证记录，**不含刷机包**。本地 63 条问题清单按代码证据为 16 条已接入、33 条部分覆盖、9 条待定位、5 条平台限制；这些数字不是设备实测通过数。设置统计页、黑屏/停帧、系统音频路由等仍未完成 fork 真机验收。[旧 M3E 候选](docs/progress/2026-12-22-b-candidate.md)沿用 v0.3.4 内核，不能验证新驱动；[构建指南](docs/development.md)说明如何核对内核、图形库和启动卷。
 
 > [!WARNING]
 >

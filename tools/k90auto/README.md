@@ -43,7 +43,7 @@ python3 tools/k90auto/frame-split.py docs/progress/evidence/k90auto/kernel-NAME-
 
 `make-payload.py` 把内核、辅助盘和启动参数打成载荷，打印本轮目录。已完成功能的启动参数是内核默认值，见 [`annibale_boot_defaults.h`](../../hackios-xnu-kernel/xnu/files/pexpert/gen/annibale_boot_defaults.h)；命令行只带 loader、init、launchd 与注入库要读的参数（[`boot_profile.py`](boot_profile.py) 的桌面配置）和基带一组参数。第四个参数覆盖默认值和配置中的同名键。旧内核里没有这份默认值时，`make-payload.py` 把默认值写进命令行。`--minimal` 传 `boot_defaults=0` 关闭内核默认值，只保留必需参数和显式传入的参数，供底层诊断。常规测试直接使用 [`cycle.py`](cycle.py)。
 
-`wifi_station=1` 是内核默认值，桌面配置和独立启动镜像在命令行传 `wifi_awdl=1`。接收范围沿用系统设置。对照测试可给 `cycle.py` 传 `--boot-args wifi_awdl=0`，保留普通 Wi-Fi。隔空投送验收前先确认 `kern.annibale.bt_ready=1`，再检查 `awdl0`、发送完成状态和收件内容。
+`wifi=1` 必须出现在 `kern.bootargs`，才能启动用户态 `net_test wifi` 配置作业；桌面 payload 默认携带它。`wifi_station=1` 是独立的内核驱动参数，桌面配置另传 `wifi_awdl=1`。接收范围沿用系统设置。对照测试可给 `cycle.py` 传 `--boot-args wifi_awdl=0`，保留普通 Wi-Fi。隔空投送验收前先确认 `kern.annibale.bt_ready=1`，再检查 `awdl0`、发送完成状态和收件内容。
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|

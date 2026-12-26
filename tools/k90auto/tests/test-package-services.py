@@ -21,7 +21,8 @@ DAEMONS = Path("System/Library/LaunchDaemons")
 SETTINGS_AGENT = "com.apple.ScreenTimeSettingsAgent"
 CONFIG = "com.apple.configd"
 LOCAL = "com.apple.mobile.lockdown"
-LABELS = [diag.POWER_JOB, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG, *diag.DETAIL_PROVIDERS]
+LABELS = [diag.POWER_JOB, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG, *diag.DETAIL_PROVIDERS,
+          diag.MOBILEASSET_JOB, diag.SPACEATTRIBUTION_JOB]
 
 
 def fixture(label):
@@ -36,6 +37,12 @@ def fixture(label):
         match = dict(IOMatchAll=True, IOMatchLaunchStream=True, IOProviderClass="IOResources",
                      IOPropertyMatch=dict(AppleUSBCableType="USBHost"))
         job["LaunchEvents"] = {"com.apple.iokit.matching": {"com.apple.lockdown.USBHost": match}}
+    if label == diag.MOBILEASSET_JOB:
+        job["ProgramArguments"] = [diag.MOBILEASSET_PROGRAM]
+        job["MachServices"] = {diag.MOBILEASSET_ENDPOINT: True}
+    if label == diag.SPACEATTRIBUTION_JOB:
+        job["MachServices"] = {diag.SPACEATTRIBUTION_ENDPOINT: True}
+        job["_LimitLoadToDeviceTree"] = {"filesystems": "e-apfs"}
     if label == CONFIG:
         job["MachServices"]["com.apple.SystemConfiguration.USBDeviceConfig"] = True
     if label == diag.POWER_JOB:
@@ -100,6 +107,11 @@ def exercise(root, source):
         dest = root / name
         (dest / "LaunchDaemons").mkdir(parents=True)
         (dest / "xpc").mkdir()
+        for cache_key, seeded_job in (seed or {}).items():
+            prefix = "/System/Library/LaunchDaemons/"
+            if cache_key.startswith(prefix):
+                seeded_path = dest / "LaunchDaemons" / cache_key[len(prefix):]
+                seeded_path.write_bytes(plistlib.dumps(seeded_job))
         with patch.dict(sys.modules, {"apfs": Mock()}), patch.dict(os.environ, env, clear=True):
             spec = importlib.util.spec_from_file_location("package", src / "package.py")
             package = importlib.util.module_from_spec(spec)
@@ -151,6 +163,26 @@ def exercise(root, source):
     rejected(lambda: build("no-rest", dict(trial, REST="0")), "requires REST")
     rejected(lambda: build("invalid-rest", {"REST": "yes"}), "REST expects 0 or 1")
     rejected(lambda: build("invalid", {"POWERLOG_TRIAL": "yes"}), "expects 0 or 1")
+    duplicate_mobileasset_endpoint = {
+        "/System/Library/LaunchDaemons/com.example.other.plist": {
+            "Label": "com.example.other",
+            "MachServices": {diag.MOBILEASSET_ENDPOINT: True},
+        },
+    }
+    rejected(lambda: build("mobileasset-duplicate", {"SCREEN_TIME_EVENTS": "1"},
+                       duplicate_mobileasset_endpoint),
+             "com.apple.mobileassetd: missing or disabled")
+    stale_spaceattribution = {
+        "/System/Library/LaunchDaemons/com.apple.spaceattributiond.plist": {
+            "Label": diag.SPACEATTRIBUTION_JOB,
+            "ProgramArguments": ["/usr/libexec/spaceattributiond"],
+            "MachServices": {diag.SPACEATTRIBUTION_ENDPOINT: True},
+            "_LimitLoadToDeviceTree": {"filesystems": "e-apfs"},
+        },
+    }
+    rejected(lambda: build("spaceattribution-stale", {"SCREEN_TIME_EVENTS": "1"},
+                       stale_spaceattribution),
+             "stale _LimitLoadToDeviceTree restriction")
     shared = {"other": {"Label": "other", "MachServices": {diag.POWER_ENDPOINTS[1]: True}}}
     rejected(lambda: build("conflict", trial, shared), "missing or disabled")
     rejected(lambda: diag.verify_service_trials(screen[0], baseline[1], baseline[2].__getitem__), "declarations")
@@ -195,14 +227,25 @@ def exercise(root, source):
                  "detail provider", all_on)
     check_damage("com.apple.PerfPowerServicesExtended", lambda j: j.update(RunAtLoad=True),
                  "startup trigger", all_on)
+    check_damage(diag.MOBILEASSET_JOB, lambda j: j.update(ProgramArguments=["/unexpected"]),
+                 "unexpected command line", all_on)
+    check_damage(diag.MOBILEASSET_JOB, lambda j: j["MachServices"].pop(diag.MOBILEASSET_ENDPOINT),
+                 "no Mach services", all_on)
+    check_damage(diag.SPACEATTRIBUTION_JOB,
+                 lambda j: j.update(_LimitLoadToDeviceTree={"filesystems": "e-apfs"}),
+                 "stale _LimitLoadToDeviceTree restriction", all_on)
     bad = deepcopy(cache)
     job = bad["LaunchDaemons"]["/System/Library" + power]
     job["KeepAlive"] = True
+    power_path = "/LaunchDaemons/" + diag.POWER_JOB + ".plist"
     rejected(lambda: diag.verify_service_trials(flags, bad, bodies.__getitem__), "disagree")
-    rejected(lambda: diag.verify_service_trials(flags, bad, lambda _: plistlib.dumps(job)), "startup trigger")
+    bad_bodies = dict(bodies)
+    bad_bodies[power_path] = plistlib.dumps(job)
+    rejected(lambda: diag.verify_service_trials(flags, bad, bad_bodies.__getitem__), "startup trigger")
     del job["KeepAlive"]
     del job["MachServices"][diag.POWER_ENDPOINTS[0]]
-    rejected(lambda: diag.verify_service_trials(flags, bad, lambda _: plistlib.dumps(job)), "missing or conflicting")
+    bad_bodies[power_path] = plistlib.dumps(job)
+    rejected(lambda: diag.verify_service_trials(flags, bad, bad_bodies.__getitem__), "missing or conflicting")
     usb, ucache, ubodies = build("usb", {"USB_DEVICE_EVENTS": "1"})
     assert {key for key, data in ubodies.items() if data != baseline[2][key]} == {
         "/LaunchDaemons/" + label + ".plist" for label in (CONFIG, LOCAL)}
@@ -213,7 +256,8 @@ def exercise(root, source):
     del local["Sockets"]["MyIPv6Socket"]["SockNodeName"]
     ubodies[path] = plistlib.dumps(local)
     rejected(lambda: diag.verify_service_trials(usb, ucache, ubodies.__getitem__), "loopback")
-    print("PASS: baseline, explicit off, isolated and combined PowerLog, Screen Time and USB trials, 26 negative controls")
+    print("PASS: baseline, explicit off, isolated and combined PowerLog, Screen Time and USB trials; "
+          "mobileassetd and spaceattributiond final-image checks passed")
 
 
 if __name__ == "__main__":

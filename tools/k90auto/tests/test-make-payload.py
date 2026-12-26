@@ -229,8 +229,9 @@ class MakePayloadValidationTests(unittest.TestCase):
             self.assertEqual(entries_env["memsize"], b"340000000\0")
             self.assertEqual(entries_env["identity"], b"v57\0")
             cmdline = entries_env["cmdline"].rstrip(b"\0").decode()
+            self.assertEqual([arg for arg in cmdline.split() if arg.startswith("wifi=")], ["wifi=1"])
             self.assertEqual([arg for arg in cmdline.split() if arg.startswith("wifi_awdl=")], ["wifi_awdl=1"])
-            self.assertTrue({"pcie=10", "wifi_station=1", "wifi_ba=1", "wifi_mac=" + FACTORY, "bt=4", "cam=5",
+            self.assertTrue({"pcie=10", "wifi=1", "wifi_station=1", "wifi_ba=1", "wifi_mac=" + FACTORY, "bt=4", "cam=5",
                              "touchscreen=2", "buttons=1", "battery=1", "metal=1",
                              "modem=3", "bb=1", "ipa_data=1", "modem_no_wds=0",
                              "bb_sim_activation=1", "modem_nas_usage=2"}
@@ -274,7 +275,7 @@ class MakePayloadValidationTests(unittest.TestCase):
             self.assertNotIn("ANNIBALE_BOOT_DEFAULTS", result.stderr)
             manifest = json.loads((evidence / "kernel-12377-test-short/manifest.json").read_text())
             args = manifest["cmdline"].split()
-            for expected in ("battery=1", "pcie=10", "cam=5", "wifi_awdl=1", "dl_max=1", "modem=3", "bb=1"):
+            for expected in ("battery=1", "pcie=10", "cam=5", "wifi=1", "wifi_awdl=1", "dl_max=1", "modem=3", "bb=1"):
                 self.assertIn(expected, args)
             for absent in ("touchscreen", "metal", "bt", "wifi_station", "wifi_ba", "fb_hz", "boot_defaults"):
                 self.assertNotIn(absent, [arg.split("=", 1)[0] for arg in args])

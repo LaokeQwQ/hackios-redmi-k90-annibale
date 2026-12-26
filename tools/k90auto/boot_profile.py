@@ -9,7 +9,7 @@ WIFI_BDF = "bd_p11.elf"
 # from pcie=, cam= and battery= on the payload's command line, and the injected libraries read
 # autounlock=, dl_max= and wifi_awdl= from kern.bootargs. Everything else the desktop needs is the
 # kernel's own default (KERNEL_DEFAULTS).
-DESKTOP_ARGS = "autounlock=1 dl_max=1 pcie=10 wifi_awdl=1 cam=5"
+DESKTOP_ARGS = "autounlock=1 dl_max=1 pcie=10 wifi=1 wifi_awdl=1 cam=5"
 KERNEL_DEFAULTS = (Path(__file__).resolve().parents[2] /
                    "hackios-xnu-kernel/xnu/files/pexpert/gen/annibale_boot_defaults.h")
 WIFI_FIRMWARE = ("amss20.bin", "regdb.bin", WIFI_BDF, "phy_ucode20.elf")

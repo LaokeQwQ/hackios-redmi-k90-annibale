@@ -108,6 +108,11 @@ SCREEN_ENDPOINTS = {
     "com.apple.dmd": "com.apple.dmd.policy",
     "com.apple.ScreenTimeSettingsAgent": "com.apple.ScreenTimeSettingsAgent.private",
 }
+MOBILEASSET_JOB = "com.apple.mobileassetd"
+MOBILEASSET_PROGRAM = "/System/Library/PrivateFrameworks/MobileAsset.framework/Support/mobileassetd"
+MOBILEASSET_ENDPOINT = "com.apple.mobileassetd"
+SPACEATTRIBUTION_JOB = "com.apple.spaceattributiond"
+SPACEATTRIBUTION_ENDPOINT = "com.apple.spaceattributiond"
 
 
 def rest_enabled(env):
@@ -138,7 +143,15 @@ def verify_service_trials(trials, cache, read_body):
         job = jobs.get("/System/Library" + path)
         if not job or job.get("Label") != label or job.get("Disabled"):
             raise ValueError(f"{label}: missing or disabled in launchd cache")
-        if plistlib.loads(read_body(path)) != job:
+        try:
+            body = read_body(path)
+        except (KeyError, OSError) as exc:
+            raise ValueError(f"{label}: missing plist on disk") from exc
+        try:
+            staged = plistlib.loads(body)
+        except (plistlib.InvalidFileException, TypeError, ValueError) as exc:
+            raise ValueError(f"{label}: invalid plist on disk") from exc
+        if staged != job:
             raise ValueError(f"{label}: plist and launchd cache disagree")
         return job
 
@@ -156,6 +169,19 @@ def verify_service_trials(trials, cache, read_body):
         owners = [j["Label"] for j in jobs.values() if endpoint in j.get("MachServices", {})]
         if owners != [label] or job["MachServices"].get(endpoint) is not True:
             raise ValueError(f"{label}: missing or conflicting endpoint: {endpoint}")
+
+    if trials["screen_time_events"]:
+        mobileasset = check_job(MOBILEASSET_JOB)
+        arguments = mobileasset.get("ProgramArguments")
+        if (not isinstance(arguments, list) or not arguments or arguments[0] != MOBILEASSET_PROGRAM
+                or mobileasset.get("Program") not in (None, MOBILEASSET_PROGRAM)):
+            raise ValueError(f"{MOBILEASSET_JOB}: unexpected command line")
+        check_endpoint(mobileasset, MOBILEASSET_ENDPOINT)
+
+        space = check_job(SPACEATTRIBUTION_JOB)
+        check_endpoint(space, SPACEATTRIBUTION_ENDPOINT)
+        if "_LimitLoadToDeviceTree" in space:
+            raise ValueError(f"{SPACEATTRIBUTION_JOB}: stale _LimitLoadToDeviceTree restriction")
 
     if trials["powerlog_trial"]:
         job = check_job(POWER_JOB)
