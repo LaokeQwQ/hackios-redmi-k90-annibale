@@ -109,7 +109,7 @@ SCREEN_ENDPOINTS = {
     "com.apple.ScreenTimeSettingsAgent": "com.apple.ScreenTimeSettingsAgent.private",
 }
 MOBILEASSET_JOB = "com.apple.mobileassetd"
-MOBILEASSET_PROGRAM = "/System/Library/PrivateFrameworks/MobileAsset.framework/Support/mobileassetd"
+MOBILEASSET_PROGRAM = "/usr/libexec/mobileassetd"
 MOBILEASSET_ENDPOINT = "com.apple.mobileassetd"
 SPACEATTRIBUTION_JOB = "com.apple.spaceattributiond"
 SPACEATTRIBUTION_ENDPOINT = "com.apple.spaceattributiond"
@@ -172,9 +172,9 @@ def verify_service_trials(trials, cache, read_body):
 
     if trials["screen_time_events"]:
         mobileasset = check_job(MOBILEASSET_JOB)
-        arguments = mobileasset.get("ProgramArguments")
-        if (not isinstance(arguments, list) or not arguments or arguments[0] != MOBILEASSET_PROGRAM
-                or mobileasset.get("Program") not in (None, MOBILEASSET_PROGRAM)):
+        # 23G90 supplies a single argv entry and no separate executable.
+        # Keep this exact: launchd can select Program instead of argv[0].
+        if "Program" in mobileasset or mobileasset.get("ProgramArguments") != [MOBILEASSET_PROGRAM]:
             raise ValueError(f"{MOBILEASSET_JOB}: unexpected command line")
         check_endpoint(mobileasset, MOBILEASSET_ENDPOINT)
 

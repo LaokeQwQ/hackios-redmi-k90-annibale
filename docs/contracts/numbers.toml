@@ -221,9 +221,11 @@ battery_power_report = { type = "PROC", source = "xnu/files/bsd/dev/annibale/ann
 battery_present = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_state.c" }
 battery_soc = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_state.c" }
 battery_soc_estimated = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_state.c" }
+battery_soh_percent = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_gauge.inc" }
 battery_temperature_c = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_state.c" }
 battery_trace = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_battery_trace.inc" }
 battery_unplugged = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_state.c" }
+battery_usage = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_battery_usage.inc" }
 battery_voltage_mv = { type = "INT", source = "xnu/files/bsd/dev/annibale/annibale_battery_state.c" }
 bb_sahara = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_modem.c" }
 bl_nits_cap = { type = "PROC", source = "xnu/files/iokit/Kernel/MiniFramebufferSysctls.inc" }
@@ -265,6 +267,7 @@ ddr_sleep_mode = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_
 ddr_stats = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_ddr.c" }
 display_activity = { type = "PROC", source = "xnu/files/iokit/Kernel/MiniFramebufferSysctls.inc" }
 display_autorefresh_probe = { type = "PROC", source = "xnu/files/iokit/Kernel/MiniFramebufferSysctls.inc" }
+display_usage = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_display_usage.inc" }
 dpa_probe = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_dataplane_probe.c" }
 env = { type = "STRING", source = "xnu/files/bsd/dev/annibale/annibale_threads.c" }
 fastboot_next = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_nvram.inc" }
@@ -344,6 +347,7 @@ say = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_threads.c" 
 sched_stats = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_cpufreq.c" }
 soc_sleep = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_ddr.c" }
 soccp = { type = "STRING", source = "xnu/files/bsd/dev/annibale/annibale_soccp.inc" }
+sound_route = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_audio.c" }
 sound_snapshot = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_audio.c" }
 subsystem_sleep = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_apss_sleep_stats.inc" }
 sys_sleep = { type = "PROC", source = "xnu/files/bsd/dev/annibale/annibale_threads.c" }

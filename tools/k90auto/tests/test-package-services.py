@@ -38,8 +38,9 @@ def fixture(label):
                      IOPropertyMatch=dict(AppleUSBCableType="USBHost"))
         job["LaunchEvents"] = {"com.apple.iokit.matching": {"com.apple.lockdown.USBHost": match}}
     if label == diag.MOBILEASSET_JOB:
-        job["ProgramArguments"] = [diag.MOBILEASSET_PROGRAM]
-        job["MachServices"] = {diag.MOBILEASSET_ENDPOINT: True}
+        # Independent stock 23G90 values, not the verifier's constants.
+        job["ProgramArguments"] = ["/usr/libexec/mobileassetd"]
+        job["MachServices"] = {"com.apple.mobileassetd": True, "com.apple.mobileassetd.v2": True}
     if label == diag.SPACEATTRIBUTION_JOB:
         job["MachServices"] = {diag.SPACEATTRIBUTION_ENDPOINT: True}
         job["_LimitLoadToDeviceTree"] = {"filesystems": "e-apfs"}
@@ -228,9 +229,19 @@ def exercise(root, source):
                  "detail provider", all_on)
     check_damage("com.apple.PerfPowerServicesExtended", lambda j: j.update(RunAtLoad=True),
                  "startup trigger", all_on)
-    check_damage(diag.MOBILEASSET_JOB, lambda j: j.update(ProgramArguments=["/unexpected"]),
+    for argv in ([], "/usr/libexec/mobileassetd", ["/unexpected"],
+                 ["/System/Library/PrivateFrameworks/MobileAsset.framework/Support/mobileassetd"],
+                 ["/usr/libexec/mobileassetd", "--unexpected"]):
+        check_damage(diag.MOBILEASSET_JOB, lambda j: j.update(ProgramArguments=argv),
+                     "unexpected command line", all_on)
+    check_damage(diag.MOBILEASSET_JOB, lambda j: j.pop("ProgramArguments"),
                  "unexpected command line", all_on)
-    check_damage(diag.MOBILEASSET_JOB, lambda j: j["MachServices"].pop(diag.MOBILEASSET_ENDPOINT),
+    for program in ("/unexpected", "/usr/libexec/mobileassetd"):
+        check_damage(diag.MOBILEASSET_JOB, lambda j: j.update(Program=program),
+                     "unexpected command line", all_on)
+    check_damage(diag.MOBILEASSET_JOB, lambda j: j["MachServices"].pop("com.apple.mobileassetd"),
+                 "missing or conflicting", all_on)
+    check_damage(diag.MOBILEASSET_JOB, lambda j: j["MachServices"].clear(),
                  "no Mach services", all_on)
     check_damage(diag.SPACEATTRIBUTION_JOB,
                  lambda j: j.update(_LimitLoadToDeviceTree={"filesystems": "e-apfs"}),

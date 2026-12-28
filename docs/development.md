@@ -165,7 +165,11 @@ python3 hackios-xnu-kernel/tools/reseal-loader-img.py \
 
 原生纹理和着色器测试会另外下载校验值固定的 Mesa 26.2.5 源码，在临时环境使用 LLVM、Meson 和 Xcode。要在本地复测，先执行用户态仓库的 `bash tools/air/mk-replay.sh`。构建和测试须使用相同的 `AIR_HOST_DIR`（默认 `build/mesa-host-replay`）。测试按脚本、补丁、顶点工具和 AIR 源文件的实际摘要配对源码与静态库，并检查 AIR 目录和顶点工具指向当前检出；不能将其他检出、旧补丁或同名压缩包作为本轮的编译结果。
 
-标准 loader 与本机 M3E 变体不同。上一节的标准构建不能仅改版本号充当 M3E。以下步骤只适用于另有当前版本 M3E 构建、已知可启动的本机旧镜像和完整本机构建记录的开发者。用同一源码修订生成的 M3E EFI、独立载荷和候选文件，设置为实际绝对路径后执行：
+标准 loader 与本机 M3E 变体不同。内核仓库的 `xnuloader/build.sh` 默认保留标准菜单。构建 M3E 手机版本时，`EXTRA_CFLAGS` 须包含 `-DDIRECT_PHONE_PLAT -DK90_M3E_MENU=1`；启用 AITO 开场需另加 `-DK90_USE_AITO=1`。仅修改 `LOADER_VERSION` 不会改变菜单。
+
+手机版本默认需要按电源键确认。明确选用 `-DK90_REQUIRE_POWER=0` 时，只有槽位可辨且有可用输入才启用五秒倒计时，初始选择为 HyperOS；移动选项会重新计时，Fastboot 仍需手动确认。
+
+以下步骤只适用于另有当前版本 M3E 构建、已知可启动的本机旧镜像和完整本机构建记录的开发者。用同一源码修订生成的 M3E EFI、独立载荷和候选文件，设置为实际绝对路径后执行：
 
 ```sh
 python3 tools/release/verify-b-candidate.py "$CANDIDATE" \

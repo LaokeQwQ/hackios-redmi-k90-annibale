@@ -53,6 +53,33 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(outer, (sha(b"test prefix"), sha(b"dtb"), sha(b"")))
         self.assertEqual(verify(p, self.p, self.expected, self.old), "kernel")
 
+    def test_streamed_full_file_and_split_dtb(self):
+        raw = image(self.p)
+        for chunk in (1, 7, 16, 31, 2048):
+            with self.subTest(chunk=chunk), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "sample.img"
+                path.write_bytes(raw)
+                with patch.dict(unpack.__globals__, BOOT_SIZE=len(raw), CHUNK=chunk):
+                    data, outer = MOD["unpack_file"](path)
+                self.assertEqual(outer, (sha(b"test prefix"), sha(b"dtb"), sha(b"")))
+                standalone = Path(tmp) / "standalone"
+                standalone.write_bytes(self.p)
+                with standalone.open("rb") as f, MOD["mmap"].mmap(
+                        f.fileno(), 0, access=MOD["mmap"].ACCESS_READ) as container:
+                    self.assertEqual(verify(data, container, self.expected, self.old), "kernel")
+                self.assertEqual(data, self.p)
+
+    def test_truncated_stream_and_wrong_padding(self):
+        raw = bytearray(image(self.p))
+        size = struct.unpack_from("<I", raw, 8)[0]
+        with patch.dict(unpack.__globals__, BOOT_SIZE=len(raw), CHUNK=19):
+            for cut in (4, 7, size - 1):
+                struct.pack_into("<I", raw, 8, size - cut)
+                with self.assertRaisesRegex(ValueError, "truncated"):
+                    unpack(raw)
+            with self.assertRaisesRegex(ValueError, "following XNUP"):
+                unpack(image(self.p, bytes(16)))
+
     def test_abi(self):
         self.f["kernel4k"] = self.f.pop("kernel")
         with self.assertRaises(ValueError):
@@ -64,6 +91,12 @@ class CandidateTest(unittest.TestCase):
         self.expected["kernel"] = sha(self.f["kernel4k"])
         p = encode(self.f)
         self.assertEqual(verify(p, p, self.expected, self.old), "kernel4k")
+        # The tag begins after "new kernel" and straddles each chunk boundary.
+        with patch.dict(parse.__globals__, CHUNK=12):
+            self.assertEqual(verify(p, p, self.expected, self.old), "kernel4k")
+            self.f["kernel4k"] = self.f["kernel4k"][:-1]
+            with self.assertRaisesRegex(ValueError, "lacks extended boot ABI"):
+                parse(encode(self.f))
 
     def test_command_line_boundary(self):
         short, long = MOD["command_limits"]()

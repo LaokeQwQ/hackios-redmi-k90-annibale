@@ -10,6 +10,8 @@ import ast
 import hashlib
 import importlib.util
 import json
+import mmap
+import shutil
 import os
 from pathlib import Path
 import plistlib
@@ -24,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 K = ROOT / "hackios-xnu-kernel"
 U = ROOT / "hackios-xnu-userland"
+sys.path.insert(0, str(K / "tools"))  # reseal-loader-img.py imports loader_image
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools/k90auto"))
 import kernel_provenance as kp  # noqa: E402
@@ -52,21 +55,55 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+CHUNK = 1 << 20
+
+
+def inflate(image, start, end):
+    """Bound both the gzip expansion and each read, retaining the exact DTB hash."""
+    stream = zlib.decompressobj(31)
+    trailer = hashlib.sha256()
+    with tempfile.TemporaryFile() as output:
+        for offset in range(start, end, CHUNK):
+            chunk = image[offset:min(end, offset + CHUNK)]
+            if stream.eof:
+                trailer.update(chunk)
+                continue
+            while chunk:
+                data = stream.decompress(chunk, CHUNK)
+                require(output.tell() + len(data) <= LIMIT + (32 << 20), "oversized kernel gzip stream")
+                output.write(data)
+                if stream.eof:
+                    trailer.update(stream.unused_data)
+                    break
+                require(data or len(stream.unconsumed_tail) < len(chunk), "stalled kernel gzip stream")
+                chunk = stream.unconsumed_tail
+        require(stream.eof and output.tell() >= 8, "truncated kernel gzip stream")
+        output.flush()
+        # The returned view keeps its anonymous temporary file mapping alive.
+        return mmap.mmap(output.fileno(), 0, access=mmap.ACCESS_READ), trailer.hexdigest()
+
+
 def unpack(image):
-    require(len(image) == BOOT_SIZE and image.startswith(b"ANDROID!"), "unexpected K90 boot format or size")
+    require(len(image) == BOOT_SIZE and image[:8] == b"ANDROID!", "unexpected K90 boot format or size")
     ksize, rsize, page, version = (struct.unpack_from("<I", image, offset)[0] for offset in (8, 16, 36, 40))
     require(page == 2048 and version == 1, "wrong Android boot header or page size")
     roff = page + (ksize + page - 1) // page * page
     require(ksize > 0 and roff + rsize <= len(image), "boot sections outside image")
-    stream = zlib.decompressobj(31)
-    blob = stream.decompress(memoryview(image)[page:page + ksize], LIMIT + (32 << 20))
-    require(stream.eof and not stream.unconsumed_tail, "truncated or oversized kernel gzip stream")
+    blob, dtb_sha = inflate(image, page, page + ksize)
     at = blob.find(b"XNUP")
     require(0 < at <= len(blob) - 8, "missing standalone payload")
     size = struct.unpack_from("<I", blob, at + 4)[0] + 8
     require(32 <= size <= LIMIT and at + size <= len(blob), "invalid XNUP bounds")
-    require(blob[at + size:] == bytes(-size % 16), "unexpected bytes following XNUP")
-    return blob[at:at + size], (sha(blob[:at]), sha(stream.unused_data), sha(image[roff:roff + rsize]))
+    padding = -size % 16
+    require(at + size + padding == len(blob) and blob[at + size:] == bytes(padding),
+            "unexpected bytes following XNUP")
+    outer = sha(memoryview(blob)[:at]), dtb_sha, sha(memoryview(image)[roff:roff + rsize])
+    return memoryview(blob)[at:at + size], outer
+
+
+def unpack_file(path):
+    with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        return unpack(image)
 
 
 def command_limits():
@@ -86,6 +123,7 @@ def entries(container):
     parts = {}
     pos = 8
     while pos < len(container) - 24:
+        require(len(parts) < len(ENTRIES), "too many XNUP entries")
         header, amount, _ = struct.unpack_from("<16sII", container, pos)
         name = header.split(b"\0", 1)[0].decode("ascii")
         require(name in ENTRIES and name not in parts and amount > 0 and
@@ -96,8 +134,9 @@ def entries(container):
     variants = set(parts) & {"kernel", "kernel4k"}
     require(len(variants) == 1 and set(parts) - variants == MANDATORY, "missing or ambiguous boot components")
     kernel = variants.pop()
+    require(len(parts["cmdline"]) <= 4096, "invalid command line")
     cmd = bytes(parts["cmdline"])
-    require(cmd.endswith(b"\0") and cmd.count(b"\0") == 1 and len(cmd) <= 4096, "invalid command line")
+    require(cmd.endswith(b"\0") and cmd.count(b"\0") == 1, "invalid command line")
     words = cmd[:-1].split()
     require(not any(word.split(b"=", 1)[0] in (b"rd", b"modem_enroll") for word in words),
             "unsupported device command line")
@@ -112,7 +151,10 @@ def entries(container):
     require(parts["identity"] == b"v57\0", "unexpected target identity")
     require(re.fullmatch(rb"[0-9a-f]{1,16}\0", parts["memsize"]), "invalid memory window")
     if kernel == "kernel4k":
-        require(b"annibale.bootargs.v3:4096" in bytes(parts[kernel]), "kernel lacks extended boot ABI")
+        tag = b"annibale.bootargs.v3:4096"
+        data = parts[kernel]
+        require(any(tag in bytes(data[offset:offset + CHUNK + len(tag) - 1])
+                    for offset in range(0, len(data), CHUNK)), "kernel lacks extended boot ABI")
     return kernel, parts
 
 
@@ -141,27 +183,33 @@ def check_trials(record, bodies):
 def verify(image, baseline_image, loader, src, standalone):
     for f in (image, baseline_image):
         require(f.stat().st_size == BOOT_SIZE, "unexpected image length")
-    raw = image.read_bytes()
-    payload, external = unpack(raw)
-    previous, old_external = unpack(baseline_image.read_bytes())
-    require(external == old_external, "unexpected shim, firmware, DTB or outer ramdisk change")
+    original_sha = kp.digest(image)
+    previous, old_external = unpack_file(baseline_image)
     old_key, old = entries(previous)
     baseline = {"kernel": sha(old[old_key]), "ramdisk": sha(old["ramdisk"])}
+    del old, previous
+    payload, external = unpack_file(image)
+    require(external == old_external, "unexpected shim, firmware, DTB or outer ramdisk change")
     key, current = entries(payload)
     for name in baseline:
         require(sha(current[key if name == "kernel" else name]) != baseline[name],
                 f"{name} unchanged from previous device image")
-    del old, previous, current
+    del current
     linked = kp.check_record(K, src)
     release = load(HERE / "build-release.py")
     packed = release.PACKED
-    release.verify_app_pack(packed, ROOT)
+    flashboot = U / "userland/flashboot.apfs"
+    require(0 < flashboot.stat().st_size <= 64 << 20, "invalid resident boot volume size")
+    require(0 < loader.stat().st_size <= 32 << 20, "invalid EFI size")
+    release.verify_app_pack(packed, ROOT, flashboot=flashboot)
     release.verify_release_root(packed / "root", complete=True)
     record = json.loads((packed / "manifest.json").read_text(encoding="utf-8"))
-    require(standalone.stat().st_size <= LIMIT, "standalone file too large")
+    require(32 <= standalone.stat().st_size <= LIMIT, "invalid standalone file size")
     expected = {"kernel": linked["kernel_sha256"], "ramdisk": record["root_sha256"],
-                "rdimage": kp.digest(U / "userland/flashboot.apfs"), "loader.efi": kp.digest(loader)}
-    key = compare(payload, standalone.read_bytes(), expected, baseline)
+                "rdimage": kp.digest(flashboot), "loader.efi": kp.digest(loader)}
+    with standalone.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as candidate:
+        key = compare(payload, candidate, expected, baseline)
+    del payload
     version = release.loader_version(loader)
     require(version and version.startswith("M3E-"), "not an M3E loader")
     build = kp.git(K, "log", "-1", "--format=%H", "--", "xnuloader").strip()
@@ -175,14 +223,17 @@ def verify(image, baseline_image, loader, src, standalone):
     for field, path in release.package_root.runtime_files(record).items():
         require(sha(bodies[path]) == record[field], f"APFS runtime mismatch: {path}")
     require(kp.digest(packed / "root.apfs") == expected["ramdisk"], "root changed during checks")
+    require(kp.digest(flashboot) == expected["rdimage"], "resident volume changed during checks")
+    require(kp.digest(loader) == expected["loader.efi"], "loader changed during checks")
     # This checks the existing image's AVB metadata; no signing keys, no modification.
     with tempfile.TemporaryDirectory() as temp:
         copy = Path(temp) / "boot.img"
-        copy.write_bytes(raw)
+        shutil.copyfile(image, copy)
+        require(kp.digest(copy) == original_sha, "image changed before AVB verification")
         subprocess.run([sys.executable, "-I", str(K / "prebuilt/avb/avbtool.py"), "verify_image",
                         "--image", str(copy)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    require(kp.digest(image) == sha(raw), "image changed during verification")
-    return {"candidate_only": True, "image_sha256": sha(raw), "kernel_type": key,
+    require(kp.digest(image) == original_sha, "image changed during verification")
+    return {"candidate_only": True, "image_sha256": original_sha, "kernel_type": key,
             "inputs": expected, "apfs_entries": len(listing) + 1, "trials": list(TRIALS),
             "kernel_commit": linked["kernel_commit"], "station_input_id": linked["station_input_id"],
             "air_input_id": record["air_input_id"], "air_sha256": record["air_sha256"],
