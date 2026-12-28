@@ -2,18 +2,21 @@
 
 本文由 `tools/bootargs.py` 从 `hackios-xnu-kernel` 的 `xnu/files/`、`xnu26/files/` 与 `xnu26/patches/` 生成，不要手工修改。参数的取值与作用见「读取位置」列出的源文件。运行时拼出的参数名和经由其他封装函数读取的参数不在表内。命令行没有给出的参数，内核取 `xnu/files/pexpert/gen/annibale_boot_defaults.h` 中的默认值；命令行带 `boot_defaults=0` 时不取默认值。
 
-共 235 个参数。
+共 257 个参数。
 
 | 参数 | 读取位置 |
 |---|---|
 | `adreno8` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_arc_read` | `bsd/dev/adreno8/adreno8_rpmh.c` |
+| `adreno8_cb0_actlr` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_cbscan` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_direct_ring` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_empty_powerup` | `bsd/dev/adreno8/adreno8.c`、`bsd/dev/adreno8/adreno8_gpu.c` |
 | `adreno8_fine` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_floor` | `bsd/dev/adreno8/adreno8.c` |
+| `adreno8_gmu_ab` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_gmuclk` | `bsd/dev/adreno8/adreno8.c` |
+| `adreno8_governor` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_gpu_stall` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_hurry_speed` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_ifpc` | `bsd/dev/adreno8/adreno8.c` |
@@ -32,11 +35,15 @@
 | `adreno8_touch_ms` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_touch_speed` | `bsd/dev/adreno8/adreno8.c` |
 | `adreno8_watch` | `bsd/dev/adreno8/adreno8.c` |
+| `aks_v2_reset` | `iokit/Kernel/MiniAKSV2Storage.h` |
 | `als_lux` | `bsd/dev/annibale/annibale_sensors.c` |
 | `ane_vmm_procs` | `bsd/kern/hvg_sysctl.c` |
 | `annibale_adsp` | `bsd/dev/annibale/annibale_adsp.c` |
 | `annibale_reboot_lk` | `bsd/dev/annibale/annibale_reboot_probe.inc` |
+| `annibale_safe_gfx` | `bsd/sys/annibale_graphics_boot.h` |
+| `annibale_safemode` | `bsd/sys/annibale_graphics_boot.h` |
 | `annibale_speaker` | `bsd/dev/annibale/annibale_audio_reach.c` |
+| `annibale_usb` | `iokit/Kernel/AnnibaleUsbInit.cpp` |
 | `apfs_cheap` | `bsd/miscfs/apfs/apfs_vfsops_mount.inc` |
 | `apfs_check` | `bsd/dev/annibale/annibale_apfs_check.c` |
 | `apfs_chunk` | `bsd/sys/annibale_apfs_check.h` |
@@ -67,6 +74,7 @@
 | `apfs_write_byte` | `bsd/dev/annibale/annibale_apfs_check_write.c` |
 | `apfs_write_len` | `bsd/dev/annibale/annibale_apfs_check_write.c` |
 | `apfs_write_path` | `bsd/dev/annibale/annibale_apfs_check_write.c` |
+| `apple_jpeg` | `bsd/dev/annibale/annibale_jpeg_dev.inc` |
 | `arm64e` | `osfmk/arm/cpuid.c` |
 | `battery` | `bsd/dev/annibale/annibale_battery.c` |
 | `battery_trace` | `bsd/dev/annibale/annibale_battery_trace.inc` |
@@ -74,7 +82,7 @@
 | `bb_radio_diag` | `iokit/Kernel/AnnibaleBasebandClients.inc` |
 | `bb_sim_activation` | `iokit/Kernel/AnnibaleBasebandClients.inc` |
 | `bb_wds_selftest` | `iokit/Kernel/AnnibaleBasebandClients.inc` |
-| `boot_defaults` | `pexpert/gen/bootargs.c` |
+| `boot_defaults` | `bsd/dev/annibale/annibale_jpeg_dev.inc`、`iokit/Kernel/MiniFramebufferPCC.inc`、`pexpert/gen/bootargs.c` |
 | `boot_epoch` | `bsd/dev/annibale/annibale_ufs_rw.inc` |
 | `bootcpu` | `osfmk/arm64/loader_return.c` |
 | `bt` | `bsd/dev/annibale/annibale_bt_hci.c`、`bsd/dev/mhi/mhi_pcie.c` |
@@ -93,11 +101,12 @@
 | `cam_probe` | `bsd/dev/annibale/annibale_camera.c` |
 | `cam_rt_mhz` | `bsd/dev/annibale/annibale_camera.c` |
 | `cam_wm_prefetch` | `bsd/dev/annibale/annibale_camera.c` |
+| `chg_hv` | `bsd/dev/annibale/annibale_battery.c` |
 | `cpufreq` | `bsd/dev/annibale/annibale_cpufreq.c` |
 | `cpufreq_boost` | `bsd/dev/annibale/annibale_cpufreq.c` |
 | `cpufreq_ddr_mhz` | `bsd/dev/annibale/annibale_cpufreq.c` |
 | `cpufreq_late` | `bsd/dev/annibale/annibale_cpufreq.c` |
-| `cpufreq_mhz` | `bsd/dev/annibale/annibale_cpufreq.c` |
+| `cpufreq_mhz` | `bsd/dev/annibale/annibale_cpufreq_scmi.inc` |
 | `cpufreq_overrun` | `bsd/dev/annibale/annibale_cpufreq.c` |
 | `cpufreq_park` | `bsd/dev/annibale/annibale_cpufreq_park.inc` |
 | `cpufreq_rush` | `bsd/dev/annibale/annibale_cpufreq.c` |
@@ -106,33 +115,44 @@
 | `dadabt_fake` | `bsd/dev/annibale/annibale_bt_ios.c` |
 | `dadabt_short` | `bsd/dev/annibale/annibale_bt_ios.c` |
 | `dadabt_vsc` | `bsd/dev/annibale/annibale_bt_ios.c` |
+| `ddr_acv` | `bsd/dev/annibale/annibale_ddr.c` |
 | `dpa_probe` | `bsd/dev/annibale/annibale_dataplane_probe.c` |
 | `fb_frameinfo` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
 | `fb_frameinfo_lead_us` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
+| `fb_framephase` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
+| `fb_pcc` | `iokit/Kernel/MiniFramebufferPCC.inc` |
+| `fb_relbuf` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
+| `fb_relbuf_phase` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
 | `fb_src_tl` | `iokit/Kernel/MiniIOMobileFramebuffer.cpp` |
 | `fb_still` | `iokit/Kernel/MiniFramebufferFlip.inc` |
+| `gemnoc_qos` | `bsd/dev/annibale/annibale_cpufreq_gemnoc.inc` |
 | `gic_its_probe` | `osfmk/arm64/gic_v3_irq.c` |
 | `gpu_cached` | `iokit/Kernel/AnnibaleGPU.cpp` |
 | `gpu_coherent` | `bsd/dev/adreno8/adreno8.c`、`iokit/Kernel/AnnibaleGPU.cpp` |
 | `gpu_irq` | `bsd/dev/adreno8/adreno8_hfi.c` |
 | `gpu_log` | `bsd/dev/annibale/annibale_gpu_dispatch.c` |
 | `gpu_recover` | `bsd/dev/adreno8/adreno8.c` |
-| `gpu_tl` | `bsd/dev/adreno8/adreno8_hfi.c` |
+| `gpu_tl` | `bsd/dev/adreno8/adreno8_gpu_tl.inc`、`bsd/dev/adreno8/adreno8_hfi.c` |
 | `haptic` | `bsd/dev/annibale/annibale_haptic.c` |
 | `haptic_amp` | `bsd/dev/annibale/annibale_haptic.c` |
 | `haptic_vmax_mv` | `bsd/dev/annibale/annibale_haptic.c` |
 | `hv_haptic` | `bsd/dev/annibale/annibale_haptic.c` |
-| `hv_wdt_pet` | `osfmk/arm64/loader_return.c` |
+| `hv_wdt_pet` | `osfmk/arm64/loader_wdt.inc` |
 | `ipa_data` | `bsd/dev/annibale/annibale_ipa_data.inc` |
 | `ipa_hold` | `bsd/dev/annibale/annibale_ipa_data.inc` |
+| `ipa_q6_halt` | `bsd/dev/annibale/annibale_ipa_data.inc` |
 | `ipa_stage` | `bsd/dev/annibale/annibale_ipa_data.inc` |
+| `ir` | `bsd/dev/annibale/annibale_ir.c` |
 | `iris_hw` | `bsd/dev/annibale/annibale_iris_hw.c` |
+| `launch_boost` | `bsd/dev/annibale/annibale_cpufreq_launch.inc` |
+| `launch_boost_ms` | `bsd/dev/annibale/annibale_cpufreq_launch.inc` |
 | `llcc` | `bsd/dev/annibale/annibale_llcc.c` |
 | `loader_return_after` | `osfmk/arm64/loader_return.c` |
 | `lowdma` | `bsd/dev/annibale/annibale_adsp_fastrpc_rpc.inc`、`bsd/dev/annibale/annibale_audio_reach.c`、`bsd/dev/annibale/annibale_ipa.c`、`bsd/dev/annibale/annibale_ipa_smem_cmd.inc`、`bsd/dev/annibale/annibale_modem_svc.inc`、`bsd/dev/mhi/mhi_pcie_fw.c`、`bsd/dev/mhi/mhi_pcie_wlfw.c` |
 | `lowdma_mb` | `bsd/dev/annibale/annibale_adsp_fastrpc_rpc.inc`、`bsd/dev/annibale/annibale_audio_reach.c`、`bsd/dev/annibale/annibale_ipa.c`、`bsd/dev/annibale/annibale_ipa_smem_cmd.inc`、`bsd/dev/annibale/annibale_modem_svc.inc`、`bsd/dev/mhi/mhi_pcie_fw.c`、`bsd/dev/mhi/mhi_pcie_wlfw.c` |
 | `m2_log` | `iokit/Kernel/MiniM2Scaler.cpp` |
 | `machine_name` | `iokit/Kernel/GenericARMPE.cpp` |
+| `mesa` | `bsd/dev/annibale/annibale_fp.c`、`iokit/Kernel/GenericARMPE.cpp` |
 | `metal` | `iokit/Kernel/MiniFramebufferUserClient.inc` |
 | `metal_native` | `iokit/Kernel/MiniFramebufferUserClient.inc` |
 | `mic` | `bsd/dev/annibale/annibale_mic.c` |
@@ -144,7 +164,7 @@
 | `mic_pmode` | `bsd/dev/annibale/annibale_mic.c` |
 | `mic_sweep` | `bsd/dev/annibale/annibale_mic.c` |
 | `mic_v41` | `bsd/dev/annibale/annibale_mic.c` |
-| `modem` | `bsd/dev/annibale/annibale_modem.c` |
+| `modem` | `bsd/dev/annibale/annibale_modem.c`、`iokit/Kernel/AnnibaleBasebandClients.inc` |
 | `modem_enroll` | `bsd/dev/annibale/annibale_modem.c` |
 | `modem_loc_probe` | `bsd/dev/annibale/annibale_modem.c` |
 | `modem_nas_subscription` | `bsd/dev/annibale/annibale_modem.c` |
@@ -161,6 +181,7 @@
 | `net_trace` | `bsd/dev/annibale/annibale_net.c` |
 | `net_wireless` | `bsd/dev/annibale/annibale_net.c` |
 | `net_wireless_up` | `bsd/dev/annibale/annibale_net.c` |
+| `nfc` | `bsd/dev/annibale/annibale_nfc.c` |
 | `outbox_mb` | `bsd/dev/annibale/annibale_threads.c` |
 | `pcie` | `bsd/dev/mhi/mhi_pcie.c` |
 | `pcie_aop_pdc` | `bsd/dev/mhi/mhi_pcie_power.c` |
@@ -177,6 +198,7 @@
 | `pcie_rddm` | `bsd/dev/mhi/mhi_pcie_fw.c` |
 | `pcie_sleep_clock` | `bsd/dev/mhi/mhi_pcie_power.c`、`bsd/dev/mhi/mhi_pcie_wlfw.c` |
 | `pcie_smps_hpm` | `bsd/dev/mhi/mhi_pcie_power.c` |
+| `pmic_adc5` | `bsd/dev/annibale/annibale_spmi_adc5.c` |
 | `pon_log` | `bsd/dev/annibale/annibale_pon_log.inc` |
 | `prox_near` | `bsd/dev/annibale/annibale_sensors.c` |
 | `psci_idle` | `osfmk/arm64/psci_smp.c` |
@@ -211,7 +233,7 @@
 | `touch_poll_us` | `bsd/dev/annibale/annibale_goodix.c` |
 | `touch_rate` | `bsd/dev/annibale/annibale_goodix.c` |
 | `touch_spi_hz` | `bsd/dev/annibale/annibale_goodix.c` |
-| `touchscreen` | `bsd/dev/adreno8/adreno8_rpmh.c`、`bsd/dev/annibale/annibale_goodix.c` |
+| `touchscreen` | `bsd/dev/adreno8/adreno8_rpmh.c`、`bsd/dev/annibale/annibale_goodix.c`、`iokit/Kernel/GenericARMPE.cpp` |
 | `ufs_bench` | `bsd/dev/annibale/annibale_ufs.c` |
 | `ufs_check` | `bsd/dev/annibale/annibale_ufs.c` |
 | `ufs_coherent` | `bsd/dev/annibale/annibale_ufshc.c` |

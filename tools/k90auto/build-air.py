@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import air_inputs  # noqa: E402
-from air_inputs import FILES, digest  # noqa: E402
+from air_inputs import FILES, NIR_COMPILER_FILES, digest, nir_compiler_id  # noqa: E402
 
 REPO = HERE.parents[1]
 WORKSPACE = REPO / "hackios-xnu-kernel"
@@ -40,6 +40,18 @@ TARGET = "src/gallium/drivers/freedreno/libannibaleair.dylib"
 VENV = os.environ.get("AIR_VENV", "/tmp/mesa-rebase/venv/bin")
 BISON = os.environ.get("AIR_BISON", "/opt/homebrew/opt/bison/bin")
 NINJA = os.environ.get("AIR_NINJA", "ninja")
+
+
+def write_nir_compiler_key_header(mesa_dir, compiler_id):
+    header = Path(mesa_dir) / air_inputs.NIR_HEADER
+    content = air_inputs.nir_header(compiler_id)
+    if header.is_symlink():
+        raise ValueError("NIR compiler key must not be a symlink")
+    if not header.is_file() or header.read_text() != content:
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.write_text(content)
+        return True
+    return False
 
 
 def strings(path):
@@ -74,6 +86,10 @@ def main():
                 tree.write_bytes(src.read_bytes())
                 print(f"copied {name} into the arm64e tree")
 
+    assert set(NIR_COMPILER_FILES).issubset(set(FILES)), "NIR_COMPILER_FILES must be a subset of FILES"
+    compiler_id = nir_compiler_id(SRC, MESA.parents[2].name)
+    record["nir_compiler_id"] = compiler_id
+
     if check_only:
         try:
             previous = json.loads(RECORD.read_bytes())
@@ -81,7 +97,15 @@ def main():
         except (OSError, ValueError) as exc:
             raise SystemExit(f"out of sync: {exc}; run build-air.py") from exc
         print(f"checked {len(FILES)} AIR inputs, library sha256 {digest(OUT)[:16]}")
+        print(f"nir_compiler_id {compiler_id}")
+        if LIB.is_file():
+            print(f"library {LIB.stat().st_size} bytes, sha256 {digest(LIB)[:16]}")
         return 0
+
+    if MESA.resolve() == SRC.resolve():
+        raise SystemExit("AIR build needs a separate copy of the sources")
+    if write_nir_compiler_key_header(MESA, compiler_id):
+        print(f"updated air_nircache_key.h ({compiler_id})")
 
     for name in FILES:      # the copy above is what the build reads; prove it took
         assert digest(SRC / name) == digest(MESA / name), f"{name} did not reach the build tree"
@@ -101,7 +125,7 @@ def main():
     # a compiler dependency and must survive the actual link.
     identity = air_inputs.input_id(record, patches_sha)
     tag = MESA / air_inputs.HEADER
-    if tag.is_symlink() or MESA.resolve() == SRC.resolve():
+    if tag.is_symlink():
         raise SystemExit("AIR build needs a separate, writable copy of the sources")
     contents = air_inputs.header(identity)
     if not tag.exists() or tag.read_bytes() != contents:

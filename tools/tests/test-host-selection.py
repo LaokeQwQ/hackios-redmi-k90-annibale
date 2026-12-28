@@ -7,6 +7,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -35,7 +36,102 @@ class ExactTests(unittest.TestCase):
         names = re.findall(r"^ +([a-z0-9/-]+/test-[a-z0-9-]+\.py)(?= |$)", text, re.M)
         self.assertIn("hackios-xnu-kernel/tools/tests/test-metal-completion.py", names)
         self.assertIn("hackios-xnu-kernel/tools/tests/test-metal-shared-event.py", names)
+        self.assertIn("hackios-xnu-userland/tools/tests/test-camera-graph.py", names)
+        self.assertIn("hackios-xnu-userland/tools/tests/test-camera-switch-teardown.py", names)
         self.assertEqual(len(select(runner["discover"](), names)), len(names))
+
+    def test_upstream_and_fork_discovery(self):
+        names = [
+            "tools/tests/test-issue-report.py", "tools/k90auto/tests/test-package-services.py",
+            "tools/tests/test-check-docs.py", "tools/test-device-boot-once.py",
+            "hackios-xnu-userland/tools/apfs/test_wfs_clone.py",
+            "hackios-xnu-userland/tools/apfs/test_wfs_random.py",
+            "hackios-xnu-userland/tools/mesa/tests/test-ir3-a830-fixes.py",
+            "hackios-xnu-userland/tools/mesa/tests/test-ir3-uclz.py",
+            "hackios-xnu-userland/tools/mesa/tests/test-ir3-output-contracts.py",
+        ]
+        known = runner["discover"]()
+        self.assertEqual(len(select(known, names)), len(names))
+        self.assertFalse({p.name for repo, p in known if repo == root} & runner["TOP_EXCLUDED"])
+        # The LK rehearsal is a host-only fake, unlike a live boot or USB probe.
+        rehearsal = (root / "tools/test-device-boot-once.py").read_text(encoding="utf-8")
+        self.assertIn('"--no-usb-watch"', rehearsal)
+        self.assertIn('"--fastboot", str(self.fake)', rehearsal)
+
+    def test_darwin_only_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            native = base / "TrollStore/tests/test-ipa-file.sh"
+            native.parent.mkdir(parents=True)
+            native.touch()
+            with patch.dict(runner["discover"].__globals__, ROOT=base, KERNEL=base / "k", USERLAND=base / "u"):
+                for platform in ("darwin", "linux"):
+                    with self.subTest(platform=platform), patch.object(sys, "platform", platform):
+                        paths = [p for _, p in runner["discover"]()]
+                        self.assertEqual(paths, [native] if platform == "darwin" else [])
+
+    def test_wfs_uses_disposable_tool_and_requires_checker(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="")) as launch:
+            scratch = Path(tmp)
+            repo = scratch / "userland"
+            checker = repo / "xnu-deps/build/apfsprogs/apfsck/apfsck"
+            path = repo / "tools/apfs/test_wfs_clone.py"
+            env = {"APFS_TOOL": "outside"}
+            with patch.dict(runner["run"].__globals__, USERLAND=repo):
+                code, message, _ = runner["run"](repo, path, scratch, env)
+                self.assertEqual(code, 77)
+                self.assertIn("missing apfsck", message)
+                launch.assert_not_called()
+                checker.parent.mkdir(parents=True)
+                checker.touch()
+                self.assertEqual(runner["run"](repo, path, scratch, env)[0], 0)
+            self.assertEqual(launch.call_args.kwargs["env"]["APFS_TOOL"], str(scratch / "apfs-tool"))
+            self.assertEqual(env["APFS_TOOL"], "outside")
+            command = launch.call_args.args[0]
+            self.assertIn("tools/apfs/build-tool.sh", command[2])
+            self.assertEqual(command[-2:], [sys.executable, str(path)])
+
+    def test_ir3_requires_local_archive(self):
+        repo = runner["USERLAND"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="")) as launch:
+            scratch = Path(tmp)
+            for name in runner["IR3_TESTS"]:
+                path = repo / "tools/mesa/tests" / name
+                with self.subTest(name=name):
+                    launch.reset_mock()
+                    self.assertEqual(runner["run"](repo, path, scratch, {})[:2], (77, "missing IR3_MESA_ARCHIVE"))
+                    launch.assert_not_called()
+                    env = {"IR3_MESA_ARCHIVE": "mesa.tar.xz"}
+                    self.assertEqual(runner["run"](repo, path, scratch, env)[0], 0)
+                    self.assertEqual(launch.call_args.args[0][-4:],
+                                     ["--archive", "mesa.tar.xz", "--work-dir", str(scratch / path.stem)])
+                    self.assertEqual(launch.call_args.kwargs["timeout"], 3600)
+
+    def test_native_partial_skip_is_not_a_pass(self):
+        classify = runner["classify"]
+        for summary in ("OK (skipped=1)", "OK (skipped=12, expected failures=1)",
+                        "SKIP: optional Android APK build", "SKIP: local XNU database not present"):
+            output = "Ran 13 tests in 0.10s\n\n" + summary + "\n"
+            self.assertEqual(classify(0, output), ("SKIP", summary))
+            for code in (1, "timeout", "device"):
+                self.assertEqual(classify(code, output)[0], "FAIL")
+        self.assertEqual(classify(77, "SKIP: no Darwin\n"), ("SKIP", "SKIP: no Darwin"))
+        for line in ("No skips", "skipped 1 frame", "OK (skipped=0)", "fixture: OK (skipped=1)", "OK",
+                     "SoC log packet, skipped: 13 bytes", "[PASS] banks in use are skipped"):
+            self.assertEqual(classify(0, line)[0], "PASS")
+
+    def test_empty_discovery_and_windows_summaries_are_incomplete(self):
+        classify = runner["classify"]
+        for summary in ("Ran 0 tests in 0.000s", "NO TESTS RAN", "no tests ran in 1.2s",
+                        "OK (skipped=2)", "SKIP: no optional SDK"):
+            with self.subTest(summary=summary):
+                text = "start\r\n" + summary + "\r\n\r\nOK\r\n"
+                self.assertEqual(classify(0, text), ("SKIP", summary))
+                self.assertEqual(classify(1, text)[0], "FAIL")
+        for line in ("Ran 10 tests in 0.000s", "fixture reports: no tests ran in 1.2s"):
+            self.assertEqual(classify(0, line), ("PASS", ""))
 
     def test_first_build_error_and_last_failure_are_visible(self):
         lines = [str(i) for i in range(60)]

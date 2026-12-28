@@ -17,8 +17,8 @@ MKPAYLOAD = WORKSPACE / "hackios-xnu-kernel/xnuloader/mkpayload.py"
 FACTORY = "02:00:00:00:00:01"
 
 
-def make_min_macho64():
-    """Build a minimal 64-bit Mach-O with one LC_SEGMENT_64 fitting below RESIDENT_RD_OFFSET."""
+def make_min_macho64(vmsize=0x4000):
+    """Build a minimal 64-bit Mach-O with one LC_SEGMENT_64 of the given vmsize."""
     header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 72, 0, 0)
     seg = struct.pack(
         "<II16sQQQQiiii",
@@ -26,7 +26,7 @@ def make_min_macho64():
         72,                 # cmdsize
         b"__TEXT",
         0xFFFFFFF004000000, # vmaddr
-        0x4000,             # vmsize (16 KiB)
+        vmsize,             # vmsize
         0,                  # fileoff
         0,                  # filesize
         5, 5, 0, 0,
@@ -59,7 +59,8 @@ def prepare_fake_workspace(root, kernel_suffix=b''):
     (kernel_repo / "out").mkdir(parents=True)
     (kernel_repo / "userland").mkdir(parents=True)
     # Windows hosts need not grant symlink privileges to run offline tests.
-    for source in (MKPAYLOAD, MKPAYLOAD.with_name("wifi_mac.py")):
+    for source in (MKPAYLOAD, MKPAYLOAD.with_name("wifi_mac.py"),
+                   MKPAYLOAD.with_name("loader_01_base_log_dt.inc")):
         shutil.copyfile(source, kernel_repo / "xnuloader" / source.name)
     (kernel_repo / "fw-wifi").mkdir()
     (kernel_repo / "fw-wifi/mac").write_text(FACTORY + "\n")
@@ -239,6 +240,13 @@ class MakePayloadValidationTests(unittest.TestCase):
             self.assertFalse(any(word.startswith("sensors_") for word in cmdline.split()))
             self.assertNotIn(FACTORY, str(manifest_env))
             self.assertEqual(manifest_env["factory_wifi_cmdline_sha256"], hashlib.sha256(cmdline.encode()).hexdigest())
+            self.assertIn("--forbid-entry", manifest_env["argv"])
+            forbid_pairs = [
+                manifest_env["argv"][i + 1]
+                for i, tok in enumerate(manifest_env["argv"][:-1])
+                if tok == "--forbid-entry"
+            ]
+            self.assertIn("usb_handoff", forbid_pairs)
 
             r_cli = self.invoke(
                 ["--memsize", "300000000", "--identity=v57", "12377-test", "r-cli", "out/pack/root.apfs",
@@ -374,6 +382,32 @@ class MakePayloadValidationTests(unittest.TestCase):
             manifest = json.loads((evidence / "kernel-12377-test-wifi/manifest.json").read_text())
             self.assertNotIn("wifi_mac", manifest["cmdline"])
             self.assertNotIn("pcie=10", manifest["cmdline"])
+
+    def test_resident_offset_192mib_room_and_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = prepare_fake_workspace(root)
+            env = {"K90_EVIDENCE": str(evidence), "MEMSIZE": "340000000", "IDENTITY": "v57"}
+            kpath = root / "hackios-xnu-kernel/out/xnu12377-test.bin"
+            kjson = evidence / "kernel-12377-test/kernel.json"
+
+            # Kernel vmsize = 128 MiB + 4 KiB ramdisk crosses 128 MiB but fits below 192 MiB.
+            kb_ok = make_min_macho64(0x08000000)
+            kpath.write_bytes(kb_ok)
+            rec = json.loads(kjson.read_text())
+            rec["kernel"].update(bytes=len(kb_ok), sha256=hashlib.sha256(kb_ok).hexdigest())
+            kjson.write_text(json.dumps(rec))
+            ok = self.invoke(["12377-test", "over128", "out/pack/root.apfs", "pcie=0"], env, cwd=root)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            # Kernel vmsize = 192 MiB + 4 KiB ramdisk crosses 192 MiB and must fail.
+            kb_bad = make_min_macho64(0x0C000000)
+            kpath.write_bytes(kb_bad)
+            rec["kernel"].update(bytes=len(kb_bad), sha256=hashlib.sha256(kb_bad).hexdigest())
+            kjson.write_text(json.dumps(rec))
+            bad = self.invoke(["12377-test", "over192", "out/pack/root.apfs", "pcie=0"], env, cwd=root)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("fit between the kernel and the resident image", bad.stderr)
 
 
 if __name__ == "__main__":

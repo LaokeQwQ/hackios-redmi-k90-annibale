@@ -77,7 +77,7 @@
 
 两段间隔均来自相邻的面板切换记录。第一次已经为下一帧分配编号，随后约 14.375 秒才看到 backboardd 的首笔 GPU 提交。第二次主要耗时发生在下一帧分配编号之前。第一次 TrollStore 的图形初始化日志晚于第一段停顿。两个窗口均缺确认框出现时刻和文件读取的分段耗时。
 
-TrollStore 接收文件后，在后台读取应用信息、权限、大小和图标，结果返回后在主线程创建确认框。每次查询特定归档文件都会重新打开 IPA 并遍历条目，大小统计也遍历整包。准备阶段耗时与前台画面停顿需要同时测量才能判断关系。Safari 大文件下载后也记录到面板重复显示旧画面。[TrollStore 预览入口](../../TrollStore/TrollStore/TSInstallationController.m) · [IPA 信息读取](../../TrollStore/TrollStore/TSAppInfo.m) · [Safari 现场](2026-11-09-safari-download-fileprovider.md#10-12-月-2-日大文件下载后画面停顿)
+TrollStore 接收文件后，在后台读取应用信息、权限、大小和图标，结果返回后在主线程创建确认框。每次查询特定归档文件都会重新打开 IPA 并遍历条目，大小统计也遍历整包。准备阶段耗时与前台画面停顿需要同时测量才能判断关系。Safari 大文件下载后也记录到面板重复显示旧画面。[TrollStore 预览入口][ts-1] · [IPA 信息读取][ts-2] · [Safari 现场](2026-11-09-safari-download-fileprovider.md#10-12-月-2-日大文件下载后画面停顿)
 
 TrollStore 的 K90 构建可用 `HACKIOS_IPA_OPEN_TIMING=1` 打开计时。探针按请求编号记录接收 URL、访问权限调用、预览各阶段、进入主线程和 UIKit 确认框转场结束。日志不写文件路径或应用信息。启用版和默认版均已在隔离目录构建成功。载荷回读了 746 个文件系统条目，只有 TrollStore 主程序内容及其压缩属性改变。复测时用给定 IPA 打开确认框后取消，并以 `framewatch --every 3 --count 5 TrollStore backboardd SpringBoard fileproviderd` 采样线程，和面板切换记录对齐。
 
@@ -86,3 +86,78 @@ TrollStore 的 K90 构建可用 `HACKIOS_IPA_OPEN_TIMING=1` 打开计时。探�
 独立复测用同一份原 IPA，设备侧只读采集。面板在看到分享服务后连续 12.242 秒未换新画面，硬件计数增加 1475。期间没有下一帧分配或 GPU 提交。显示更新恢复 1.543 秒后，TrollStore 才收到文件 URL。收到后 867.695 毫秒发起确认框，1.967 秒完成转场。脚本在另一次复测点击了用户已进入的分享界面，那次的输入归属无法分辨。独立复测使用设备单调时钟计算间隔，主机快照约 23:14，设备墙钟仍显示 11 月 10 日。
 
 分享面板等待的调用仍缺线程栈。下次复测时在打开分享面板前启动固定时长的线程采样，覆盖 Files、SharingUIService、SpringBoard、backboardd 和 fileproviderd。确认框前的 IPA 预览阶段已有计时，可直接与线程栈和面板更新对齐。
+
+## 7. 12 月 26 日从文件打开 IPA
+
+23G90 的 `fp-b9r2` 轮次中，用户三次打开[刚下载的 IPA](2026-11-09-safari-download-fileprovider.md#11-12-月-26-日-safari-下载-ipa-时的停顿ux-03)。第一次启动 TrollStore，后两次复用同一进程和场景。统一日志中主程序和安装助手的 UUID 均与本地构建匹配。原始日志与进程读写计数保存在本地 `docs/analysis/local/20261226-184035-safari/`。
+
+### 7.1 打开到确认框（UX-09）
+
+下表按文件协调请求编号配对。起点取场景收到 `UIOpenURLAction`，读写开始取客户端 `invoked`，结束取服务端 `was revoked`。确认框取 UIKit 的 `_willShowAlertController`，时间均为 UTC+8。
+
+| 收到打开请求 | 开始协调读写 | 协调结束 | 确认框开始显示 | 从请求到确认框 |
+|---|---|---|---|---:|
+| 18:45:01.026 | 18:45:01.415 | 18:45:10.462 | 18:45:12.749 | 11.724 秒 |
+| 18:50:33.665 | 18:50:33.702 | 18:50:42.676 | 18:50:44.877 | 11.211 秒 |
+| 18:51:51.916 | 18:51:51.939 | 缺少服务端结束记录，18:52:01.303 回到前台 | 18:52:02.915 | 10.999 秒 |
+
+- 前两次从申请到获准分别用了 42 和 34 毫秒。获准后的读写分别持续 9.047 和 8.974 秒，结束后再过 2.287 和 2.200 秒开始显示确认框。
+- 首次启动时系统报告主线程卡顿 9.12 秒。当时主机也在读取日志，第二次打开时主机未取日志，仍有同样的长间隔。
+- 第三次从获准读写到回到前台相隔 9.364 秒。确认框开始显示 1.003 秒后收到关闭请求，安装助手运行了 37.828 秒。
+- 首次预览后、确认安装前，TrollStore 累计写入 184,774,656 字节，恰好是 HTTP 正文按 4 KiB 向上取整的大小。三次打开后同一进程累计写入 554,323,968 字节。计数覆盖整个进程，未按文件拆分。
+- [已安装应用的列表][ts-3]初始化时读取基本信息，单元格图标在后台获取。用户第二次看到图标很快出现，协调读写仍占约 9 秒。[新 IPA 预览][ts-2]另在后台读取基本信息、权限、大小和图标。本轮没有各项预览计时。
+
+23G90 的 UIKitCore 在 `0x18a72a1e8` 取得接收目录，`0x18a72a298` 发起复制。`0x18a0a0d34` 协调源文件读取和目标写入，回调在 `0x18a0a0fc0` 调用 `copyItemAtURL:toURL:error:`。这段复制占了打开时的大部分等待。
+
+该轮内核在卷写锁内复制全部数据。[S35 的线程快照](2026-11-16-apfs-write-path.md#51-克隆大文件时其他进程的等待)中，TrollStore 和「文件」曾长时间执行 `clonefileat`。本轮缺少内核栈，尚未确认具体系统调用及持锁时间。
+
+### 7.2 等待确认后返回 166（UX-15）
+
+该轮 TrollStore（`4e6559f`）的 Info.plist 将 `LSSupportsOpeningDocumentsInPlace` 设为 `false`。系统把接收目录里的副本交给应用。安装确认框可以继续显示，副本的清理按 UIKit 自己的计时执行。
+
+| 确认框开始显示 | 首个协调删除请求 | 安装助手开始 | 助手返回 |
+|---|---|---|---|
+| 18:45:12.749 | 18:46:13.478 | 18:48:14.462 | 18:48:14.462 返回 166 |
+| 18:50:44.877 | 18:51:44.268 | 18:51:45.770 | 18:51:45.771 返回 166 |
+| 18:52:02.915 | 确认前未见 | 18:52:04.365 | 18:52:42.193 返回 0 |
+
+- 23G90 的 UIKitCore 在复制回调 `0x18a72a478` 交付目标 URL，随后在 `0x18a72a4c8` 调用 `ui_scheduleForCleanup`。该方法在 `0x18a0f25ac` 至 `0x18a0f2630` 传入 60,000,000,000 纳秒并调用 `dispatch_after`。起算点是交付回调，用户看到确认框的时刻会稍有差异。
+- 清理回调先检查文件存在，再以 `NSFileCoordinatorWritingForDeleting`（值 1）申请写入，最后在 `0x18a0f2878` 调用 `removeItemAtURL:error:`。两次失败前同一进程均有 `Write options: 1` 和获准记录。系统隐去了 URL，无法从日志逐条核对删除路径和返回值。
+- [TSSceneDelegate][ts-4] 把 `url.path` 交给[安装控制器][ts-1]。用户确认后，[TSApplicationsManager][ts-5] 将原路径传给安装助手。[RootHelper][ts-6] 的 `installIpa` 在 `fileExistsAtPath:isDirectory:` 失败时直接返回 166，此时尚未解压。TrollStore 自己的清理在完成回调里执行。
+
+两次延迟确认都晚于系统清理请求。第三次重新打开后立即确认，安装成功。
+
+### 7.3 原地打开与确认期间的文件访问
+
+[Info.plist][ts-7] 已启用 `LSSupportsOpeningDocumentsInPlace`。[场景入口][ts-4]读取系统实际交付方式，应用内选取器也请求原地打开。启动时用于更新巨魔的文件摘要包括 Info.plist。
+
+- 原地打开时，[TSIPAFile][ts-8]保留所选 URL 的访问权限。预览和安装各申请一次协调读取，等用户确认时释放读请求。安装或重试前核对设备、inode、大小及修改和状态变更时间，原件变动时要求重新确认。
+- 系统交付临时副本时，只接管应用自身两个接收目录里的普通文件。文件移到独立临时路径，结束后只清理该路径。其他路径下的同名文件和原地打开的原件均保留。
+- [宿主测试][ts-9]等待 65 秒后仍可读取原件和接管的副本。替换原件后未进入读取回调。结束后原件和重新送到原接收路径的文件都保留。该测试使用 macOS Foundation，未运行 iOS 文件提供器。
+- 从生成的启动卷读回 Info.plist、应用主程序和两处安装助手，均与构建产物逐字节一致。真机仍需核对原地交付标志、确认框延迟、等待两分钟后安装、取消及原件保留情况。大文件克隆的内核改动见 [S35](2026-11-16-apfs-write-path.md#52-共享-extent-和写时复制2026-12-26)。
+
+## 8. 2026-12-28 分享面板与预览链路静态审计（UX-09）
+
+在 `e5fbea9`（内核 S35 写时复制克隆 `175179f7` 与 TrollStore 原地打开 `3a20766`）合入后，本轮对 23G90 的 `ShareSheet.framework`、`SharingUI.framework`、`Sharing.framework`、`PeopleSuggester.framework`、`/Applications/SharingUIService.app/SharingUIService` 与 `/usr/libexec/sharingd` 完成静态审计。
+
+- **12.2 s／9.0 s 主停顿归因确认**：`ShareSheet` 仅在目标应用 `LSSupportsOpeningDocumentsInPlace = false` 时走 `RemoteOpenInApplication-ByCopy`（`OpenInByCopyPerformedInShareUI`），在分享服务或 `UIKitCore` `0x18a0a0fc0` 内触发整包 `copyItemAtURL:toURL:error:`。在 S35 写时复制与原地打开合入后，该 185 MB 同步整包拷贝路径已消除。
+- **分享联系人建议链路核查**：反汇编 `/usr/libexec/sharingd`（`0x1001361c0..0x100136380`）与 `PeopleSuggester.framework` 确认，分享面板联系人建议经 `com.apple.coreduetd.people` 访问 `com.apple.coreduetd`（已由 `mkjobs.py` 打包），已屏蔽的 `com.apple.duetexpertd` 负责桌面与小组件建议（`HomeScreenSuggestion`／`FaceSuggestions`），不承载分享面板联系人服务；日常载荷已默认开启 `wifi_awdl=1`，`sharingd` 的 `awdl0` 发现通道在位。
+- **残余约 2.2 s 确认框延迟定位**：第 7.1 节记录的协调结束后至 `_willShowAlertController` 约 2.200～2.287 s 间隔来自 `TrollStore/TrollStore/TSAppInfo.m` 的 `enumerateArchive:` 与 `archiveEntryForSubpath:`——每次查询 `Payload/*.app`、`Info.plist`、可执行文件权限、体积统计及各分辨率图标均重新 `openArchive` 并线性遍历整个 185 MB ZIP 归档。后续可在不冲突的 `TrollStore` 批次中合并为单遍扫描索引，并在 K90 上用 `HACKIOS_IPA_OPEN_TIMING=1` 复测原地打开端到端确认框耗时。
+
+[ts-1]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/TSInstallationController.m
+
+[ts-2]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/TSAppInfo.m
+
+[ts-3]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/TSAppTableViewController.m
+
+[ts-4]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/TSSceneDelegate.m
+
+[ts-5]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/TSApplicationsManager.m
+
+[ts-6]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/RootHelper/main.m
+
+[ts-7]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/Resources/Info.plist
+
+[ts-8]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/TrollStore/TSIPAFile.m
+
+[ts-9]: https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/tests/test-ipa-file.sh

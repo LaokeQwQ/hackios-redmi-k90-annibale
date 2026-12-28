@@ -121,7 +121,7 @@ CPU 各域独立保存状态，GPU 用自己的速度空间。复用 `pd->now`�
 
 ### 3.2 快照 ABI（拟新增）
 
-复用 `/dev/annibale-sensors`。在 `hackios-xnu-kernel/xnu/files/bsd/sys/annibale_sensors.h` 定义 `ANNIBALE_SENSORS_GET_THERMAL_V1`，编码 `_IOR('S', 11, struct annibale_thermal_snapshot_v1)`。已用编号 1～6，[运动与环境设计](2026-12-20-sensors-imu-als-design.md)预留 7～10。实施时再次检查冲突。两端按下表检查 sizeof 与 offsetof，使用固定宽度、arm64 本机字节序，无指针和位域。
+复用 `/dev/annibale-sensors`。在 `hackios-xnu-kernel/xnu/files/bsd/sys/annibale_sensors.h` 定义 `ANNIBALE_SENSORS_GET_THERMAL_V1`，编码 `_IOR('S', 14, struct annibale_thermal_snapshot_v1)`（2026-12-26 基线中 `'S', 1..13` 均已占用，其中 10～13 依次为 `SET_SPU_ID`、`SPU_EVENT`、`WAIT`、`PROX_MODE`）。两端按下表检查 sizeof 与 offsetof，使用固定宽度、arm64 本机字节序，无指针和位域。
 
 | 偏移 | 类型和名称 | 内容 |
 |---:|---|---|
@@ -431,3 +431,21 @@ python3 hackios-xnu-userland/tools/tests/test-input26-environment.py
 出现整屏闪烁、系统进程重启循环、GPU 停转、保护性降档无法执行、供电异常或关键温度持续无效，立即退出负载并按手册恢复。保留脱敏的构建身份、实际参数、时间线、首错和回退结果。不能用高温持续运行或单次跑分作为保护有效的依据。
 
 **结案范围**　P10 分开验收原生输入、系统压力、每类动作和解除。P11 分开验收 SCMI 回读、真实频率、线程位置和实测收益。P12 分开验收缓存、硬件配置、固件行为与 ACD。缺少可区分的实际观测时保持待验。
+
+## 8. 2026-12-26～27 实施、真机验证与 Wave 3 集成进展
+
+基于 2026-12-26 基线及 `p33c-live2` 实测日志（窗 18 域 1 峰值 102.4 °C，窗 19 峰值 96.5 °C），Wave 2 已合入并完成真机 `12377-w2a` 验收（内核 `3486b47e`、用户态 `b5b64c4`、顶层 `f24139c`），Wave 3 同步完成 PMIC ADC5、T2b 显式开关与 D1b 双簇补丁集成。
+
+| 批次 | 状态 | 实测改动与边界 |
+|---|---|---|
+| T1 · CPU 热保护与 SCMI | ✅ 真机通过（Wave 3 补齐停泊跳过 GET） | `A/annibale_cpufreq.c` 拆分 `annibale_cpufreq_{tsens,scmi,report}.inc`，单文件均 ≤ 840 行。修复 5 项缺陷：升温恢复按单调时间 `RISE_MS=200 ms`；热降频先钳 `MIN(limit, now)` 再递减；`park_level` 受 `pd->cap` 约束；短暂 SCMI 错误走 `50/100/200 ms` 退避与错峰 GET（`kern.annibale.cpufreq_get_ms`，默认 500 ms）；窗口日志预留尾部防止 `hottest` 截断并输出 2 行 `< 256 B` `thermal-domain`。`12377-w2a` 真机实测 `unmet_ms=0`、`set_fail=0`、`hottest` 无截断（窗 28 高压 4K 软编仅 2/708 tick / 102 ms 达 102.7 °C）。真机同时发现域 1 停泊断电时 CPUCP 对 `PERF_LEVEL_GET` 返回 `-2`（`get=0/44`），Wave 3 已在 `park_parked(d) && !pending_protective` 时跳过常规 GET（保留 `!accepted_valid` 校验 GET） |
+| T2a · 快照与 `Tarc` HID | ✅ 真机通过 | `bsd/sys/annibale_sensors.h` 与 `A/annibale_sensors.c` 提供 root 只读 `ANNIBALE_SENSORS_GET_THERMAL_V1`（`_IOR('S', 14)`，88 字节静态断言）。`U/src/services/input26_thermal.inc` 注册 `Tarc`（`0xff00/0x05`，type 15），三组均有效且 ≤ 200 ms 发布、保留原 `peak_at`、`ReportInterval=0` 熄屏零唤醒。`12377-w2a` 真机实测输出 `input26: Tarc service registered (89.9 C)` |
+| T2b · 原版 `thermalmonitord` | ✅ 静态安全核查与开关集成 / 🔍 待真机试用 | 23G90 反汇编核查见 [Wave 3 专题分析](../analysis/2026-12-27-wave3-thermal-pmic-dual-cluster.md#1-t2b-comapplethermalmonitord-静态安全核查)。`tools/k90auto/package.py` 与 `U/build.sh` 新增缺省关闭开关 `THERMALMONITORD=0`，设为 `1` 时显式传 `com.apple.thermalmonitord` 给 `mkjobs.py --rest`，保留 `KeepAlive.SuccessfulExit=false`、`LaunchEvents` 与两个 Mach 服务，不修改 `DENY` |
+| P12 · 只读 TSENS 诊断 | ✅ 真机通过（Wave 3 补齐看门狗与命中位） | `kern.annibale.tsens_diag` 在 `12377-w2a` 真机读回 `seq=4 g0/g1/g2(trdy=0 en=0 cs=0 cm=0xffff us=0 um=0xffffffff crit=204.7..204.7C)`，证实全部 28 路 HLOS TSENS TM 处于复位默认值（中断全掩蔽、阈值 `0x7ff = 204.7 °C`）。Wave 3 在已映射 TM 页内新增只读 `wdog`/`cc`（`CRIT_STATUS[31:30]`）、`WDOG_LOG`（`+0x13c`）与传感器命中位（`STATUS[19:17]`） |
+| P22 · 交互热源按请求源归因 | ✅ 宿主通过 / 🔍 待真机采数 | 在不改动 90/82/95 °C 安全阈值的前提下，`annibale_cpufreq.c` 与 `annibale_cpufreq_report.inc` 按窗口累计 load/touch/WI/overrun/rush 实际抬频时长及热 tick 归属，经只读 `kern.annibale.thermal_sources` 导出 |
+| T5 · Gen8 GPU ACD 协议层 | ✅ 宿主与 DTS 交叉核对通过 / 🔍 待真机启用 | 新增纯 C11/C++17 独立头 `G/adreno8_acd.h` 与宿主测试 `test-adreno8-acd.py`：与 K90 合并 DTS bin `0xe8`（14 档频率、11 路 `qcom,acd-level`、掩码 `0x7ff0`）逐项一致，覆盖 276 字节 `ACD_TBL`（`0x00104507` + 212 字节全零尾部）、`FEATURE_CTRL`（`11`/`12,1,0`）、32 字节 AOSS QMP 报文与按启动代次状态机（缺省关闭，待 T5 真机验证） |
+| T3 · PMIC LITE 与 SPMI ADC5 | ✅ 宿主与内核集成通过 / 🔍 待真机只读探针 | 新增 `A/annibale_pmic_adc5.h`、`bsd/sys/annibale_spmi_adc5.h`、`A/annibale_spmi_adc5.c` 并挂入 `04-bsd%conf%files.patch` 与 `annibale_cpufreq_init()`；缺省 `pmic_adc5=0` 零 MMIO，供显示（`0x149`）与充电（`0x747`/`0x14b`/`0x046`/`0x74a`/`0x710`）共用。真机先跑 `pmic_adc5=1` 只读核查 `0x70c`、`0x090`/`0x091` `owner == 0` 与 `0x190` GPIO9，确认独占后再验 `pmic_adc5=2` |
+| D0/D1b · 调度观测与双簇构建 | ✅ 宿主与补丁校验通过 / 🔍 待真机对照 | `12377-w2a` 真机 `kern.annibale.sched_stats` 测得 `cpus=6 rec=0x3a c0(csw=1733992 ui=33081ms bg=18217ms) c1(csw=1275228 ui=20186ms bg=6234ms)`，证实单簇停泊下仍有 23.6% 后台/工具时长（全系统 BG/UT 的 25.5%）落在大核。`xnu26/patches/{71,42,106}` 与 `xnu26/build-macos.sh` 已集成缺省关闭的 `ANNIBALE_DUAL_CLUSTER=1` 隔离构建（独立目录 `BUILD/obj-dual`，零影响单簇默认镜像） |
+| I5 · 自适应 `FramePhase` 与有界 `launch_boost` | ✅ 宿主与真 XNU 12377 编译通过 / 🔍 待真机 A/B | 借鉴 `tiann/iDroid` 思路完成两项原生干净室实现并默认关闭。其一为 `iokit/Kernel/MiniFramebufferFramePhase.h` 与 `MiniFramebufferFrameInfo.inc`（boot-arg `fb_framephase=0`，sysctl `kern.annibale.fb_framephase` / `fb_framephase_state`）：32 帧滑窗取倒数第 2 慢样本叠加 `max(period/5, p90-p10)`，每 8 帧平滑调整心跳提前量且单步不超过 `period/12`，同时扣除 `frameInfoHold` 早到等待时长。其二为 `A/annibale_launch_boost.h`、`A/annibale_cpufreq_launch.inc`、`A/annibale_cpufreq_park.inc` 与补丁 `09`/`57`（boot-arg `launch_boost=0`、`launch_boost_ms=1500`，sysctl `kern.annibale.launch_boost*`）：仅对前台 `.app` 主线程在冷启动 `exec` 时提供 ≤ 1500 ms 的大核唤醒与绑核，严格遵循「先解停大核再绑核、先解绑再停大核」，子线程与 `fork` 原生不继承，遇到期、挂起、退出、重执行或 90/95 °C 与 45 °C 电池热限立即撤销 |
+
+- **剩余待办**：在真机依次验证 `pmic_adc5=1` 只读探针、`THERMALMONITORD=1` 试运行、常规与低电量模式同负载流畅度/热限频对比、`fb_framephase=1` 与 `launch_boost=1` 交替对照，以及 `ANNIBALE_DUAL_CLUSTER=1` 独立构建的 D2/D3 调度对照；T4 功率标定与 T5 GPU ACD 仍待后续批次推进。

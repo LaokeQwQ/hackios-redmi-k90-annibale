@@ -28,6 +28,10 @@
 
 在新克隆根目录执行 `RELEASE_VERSION=vX.Y.Z tools/release/build-all.sh > out-build-all.log 2>&1`，每一步的日志在 `out/release-build/<步骤>.log`。脚本退出码为 0 只说明每一步的命令成功，下面几项还要逐一核对。
 
+「K90 控制」在独立构建和发布构建中共用 `hackios-xnu-userland/userland/control_ipa.py`。检查两条路径用相同输入生成的 IPA 摘要一致，图标与 `CFBundleIcons` 对应，签名验证成功。复用打包目录时，`verify_app_pack` 会核对控制应用、设置服务、软件包导入程序、打包脚本及源码清单，并比对 IPA 内的软件包清单与许可文件。
+
+发布入口将 `AV_TEST` 置为 `0` 并清空 `AX`。验证系统盘不含测试短片和界面诊断库，控制应用只附带下载清单与许可，不内置第三方安装包。
+
 - 每一步的用时与上一版对照，明显偏快或偏慢时先读日志再继续。v0.2.0 在本机（30 核）上内核全量构建约 80 秒、Mesa 37 秒、打包 9 秒；`v0.1.4` 的内核用了约 40 分钟，当时告警屏蔽没有生效，日志约 800 MB。
 - 内核：新克隆的 `hackios-xnu-kernel/out/xnu12377-local.bin` 与最后一次真机验证的内核比 SHA-256。不同时先查清差异来源，不能直接发布。v0.2.0 与 `12377-nvram1` 逐字节相同。日常增量构建按 [k90auto 说明](../../tools/k90auto/README.md)每次换新的 `KERNEL_UUID`，发布构建用 `xnu26/build-macos.sh` 的默认值，两者的 LC_UUID 不同；比对前先把真机内核的 LC_UUID 改成默认值，再比 SHA-256。
 - 组装前核对发布清单中的 `payload/kernel.bin` SHA-256。日常诊断和独立发布载荷均拒绝 `modem_enroll` 参数；该检查与清单摘要校验均不能代替上面的内核构建来源核对。
@@ -48,6 +52,7 @@
 - 报「firmware this script does not know」时，根盘 `fw/` 里多了手机来源的文件，按开发指南第 10 节「发布配方的维护」补生成配方、`assemble.py` 的输入和体验说明第 5 步。改动先在日常工作区提交推送，克隆里 `git pull` 和 `git submodule update` 后再生成；改之前可以把改过的脚本复制进克隆，用 `--allow-dirty -o out/release-trial` 试跑，试跑后还原。
 
 - 解包核对文件清单：新增的脚本和程序都在包里（v0.2.0 起包括 `annfs-to-apfs.py`、`build-apfsck.sh`、`apfsprogs-host.patch`、`avbtool.py` 和三个 `apfs-tool`），`manifest.json` 的三个提交与已推送的提交一致。
+- 与上一版的发布包逐项比对文件清单，新增的每个文件都要确认来源。
 - 末尾的 review 行逐个确认来源，「property list edits carry N bytes」与上一版对照没有明显增大。
 - 生成手机固件的脚本（`camsensor.py`、`camtuning.py`）在 `userland/build.sh` 里的参数有变化时，同步 `build-release.py` 的 `CAMERA_PROFILES`、`CAMERA_TUNINGS` 和 `assemble.py` 的调用。`build-release.py` 不重新生成这些文件，参数不一致只在第 6 节合成时报「the phone's firmware differs」。
 - `assemble.py` 或 `localfiles.py` 有改动时，按开发指南第 10 节第 5 步在 Linux 容器里解包合成一次。
@@ -57,7 +62,7 @@
 用发布包在 macOS 上执行一次 `assemble.py build`，把得到的 `boot-ios.img` 刷进测试机，确认用户拿到的镜像能启动。设备操作遵守 AGENTS.md 第 5 节。
 
 - 经 `tools/k90auto/reboot-lk.py` 从驻留 loader 进入 LK，记录 `fastboot getvar max-download-size`。loader 外壳有变化时，按体验说明第 7 步用 `fastboot boot payload/loader-shell.img` 临时启动一次，看到开机菜单后再回到 LK。
-- `fastboot flash boot_a`、`set_active a`、`reboot`，确认 loader 的 `build-id`、内核版本与第 4 节一致，开机菜单的 `Loader` 一行和 `getvar version-bootloader` 为 `vX.Y.Z`。核对 iOS 标题的版本及构建号与已安装系统卷的 `SystemVersion.plist` 一致，确认默认镜像自动启动到锁屏和主屏。
+- 刷入 HackiOS 所在槽位（如以 A 槽为例执行 `fastboot flash boot_a`、`set_active a`、`reboot`），确认 loader 的 `build-id`、内核版本与第 4 节一致，开机菜单的 `Loader` 一行和 `getvar version-bootloader` 为 `vX.Y.Z`。核对 iOS 标题的版本及构建号与已安装系统卷的 `SystemVersion.plist` 一致，确认默认镜像自动启动到锁屏和主屏。
 - 体验说明里新增或改动的命令，在测试机的 Android 下原样执行一遍，再用读出的文件合成刷机用的镜像。
 - 按本版的进展逐项抽查，至少覆盖需要用户操作的部分（v0.2.0 为 APFS 数据卷、NVRAM 与背光、panic 日志保存）。功能结论看用户最终看到的状态：背光要看开机完成后的亮度，不能只看驱动启动时的值。
 - 核对独立启动载荷的实际 cmdline 带 `pcie=10`，且所用内核含本树的[内核默认值](../../hackios-xnu-kernel/xnu/files/pexpert/gen/annibale_boot_defaults.h)（`mkstandalone.py` 拒绝缺少默认值的内核），其中有 `wifi_station=1`。用默认镜像打开「设置 → 无线局域网」，确认能扫描并加入受控热点。
@@ -76,11 +81,13 @@
 
 ## 8. 发布、标签与记录
 
-- `gh release create vX.Y.Z <tar.gz> <.sha256> --title "vX.Y.Z（YYYY-MM-DD）" --notes-file <发布说明>`，不勾选 pre-release。发布后用 `gh release view` 核对附件摘要与本地一致。
+- `gh release create vX.Y.Z <tar.gz> <.sha256> <sapd-src.tar.gz> <sapd-src.tar.gz.sha256> --title "vX.Y.Z（YYYY-MM-DD）" --notes-file <发布说明>`，不勾选 pre-release。发布后用 `gh release view` 核对附件摘要与本地一致。
 - 三个仓库在发布提交上打 `vX.Y.Z` 标签并推送。
 - 写发布记录 `docs/progress/<日期>-release-vX.Y.Z.md`（范围、产物摘要、构建与上机校验、本次发现的问题），进度表加一行，文档入口加链接；本次遇到的新问题同时写进本清单第 9 节。
 
 ## 9. 历次发版遇到的问题
+
+`v0.3.9` 的 USB 注入测试会优先使用发布内核已有的预留节。构建内核后运行 `python3 hackios-xnu-kernel/tools/tests/test-usb-inject.py`，检查正式内核只含一组预留节、注入结果通过校验、畸形输入被拒绝。重新构建草稿时先核对目标提交，替换附件后再比对三仓标签、包内清单和下载摘要。
 
 | 版本 | 问题 | 处理与现在的检查 |
 |---|---|---|
@@ -110,3 +117,6 @@
 | v0.3.3 | 新克隆的内核步骤在 `mk-ath12k.sh` 下载 FreeBSD 源码包时失败退出，`curl -s` 不输出原因，`kernel.log` 只留下启动 `mk-ath12k.sh` 的一行 | 把日常工作区 `hackios-xnu-kernel/xnu-deps/build/ath12k/` 下的 `freebsd-15.1-src.txz` 硬链接进新克隆，脚本仍校验 SHA-256，再只重跑 `kernel loader android apfstool` 四步 |
 | v0.3.3 | `mkstandalone.py` 开始读取内核默认值头文件，发布包没有带上它，解包后 `assemble.py build` 在封装引导镜像时报找不到 `annibale_boot_defaults.h` | 头文件加入 `build-release.py` 的 `BUNDLED_TOOLS`；`test-build-release-provenance.py` 检查 `mkstandalone.py` 读取的头文件在清单里。第 5 节解包后的合成必须在发布前跑通 |
 | v0.3.4 | 干净构建的基础盘已有 `com.annibale.orientd.plist`，打包仍要求它是新增文件，校验失败却只显示 `unexpected files: []` | 计算新增作业时扣除基础盘已有路径。失败时分别列出意外新增和缺少的文件，继续检查 `orientd` 摘要、作业属性和启动缓存 |
+| v0.3.5 | 准备阶段用时远超以往：从 GitHub 克隆用了 591 秒，容器里的 apt 从 `ports.ubuntu.com` 下载只有约 150 KB/s，Mesa 源码包也重新下载 | 从本地路径克隆，源码包和依赖先从日常工作区复制，apt 换就近镜像站（同一批软件包 12 秒装完），命令见[开发指南第 10 节](../development.md#10-生成-release)第 1、2 步 |
+| v0.3.5 | 把日常工作区的 Mesa 源码包硬链接进新克隆后，容器没有及时看到该文件，`curl` 又下载一次并写进同一个文件，日常工作区的源码包被截断 | 从另一份独立副本恢复并校验 SHA-256。下载工具可能写入的文件一律用 APFS 克隆（`cp -c`）复制 |
+| v0.3.5 | 根盘的 `bin/bluetoothd` 是改过两条指令并重签名的 iOS 程序，被当作本项目文件放进发布包。预发布包 `v0.3.5-g48.1` 已带有它，正式版在发布前与上一版比对文件清单时发现 | 改为由用户从自己的 IPSW 生成（`FORMAT=4`）。`build-release.py` 按 `LC_UUID` 检查包内程序，发现改过的 iOS 程序即停止。第 5 节仍要与上一版逐项比对文件清单 |

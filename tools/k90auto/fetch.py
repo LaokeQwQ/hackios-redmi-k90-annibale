@@ -25,12 +25,51 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+try:
+    import usbmux  # noqa: E402
+except ImportError:
+    usbmux = None  # noqa: E402
+
 MAX_RETRIES = 3   # re-reads of one chunk after a dropped console line or a missing footer
 
 
 def fastboot(*args, timeout=60):
     return subprocess.run(["fastboot", "-s", "xnuloader", *args], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def direct_round(round_dir):
+    """Unowned or malformed round records do not permit direct reads."""
+    if round_dir == "-":
+        return True
+    try:
+        record = json.loads((Path(round_dir) / "run/reboot.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("left") == "running-held"
+
+
+def via_usbmux(round_dir, path, out):
+    """Fetch PATH directly over K90M usbmux PULL when in direct mode and usbmux is active."""
+    if usbmux is None or not direct_round(round_dir):
+        return None
+    try:
+        transport, dev = usbmux.select_direct_transport()
+    except usbmux.UsbmuxError as exc:
+        print(f"fetch: {exc}", file=sys.stderr)
+        return 1
+    if transport != "usbmux" or dev is None:
+        return None
+    try:
+        size = usbmux.K90SideChannelClient(device=dev).pull_file(path, out)
+        if type(size) is not int or size < 0 or not out.is_file() or out.stat().st_size != size:
+            raise OSError("missing file or incorrect length")
+    except Exception as exc:
+        print(f"fetch: usbmux pull failed for {path}: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def rsh(round_dir, *words):
@@ -47,14 +86,8 @@ def transferred(*args):
 
 def via_outbox(round_dir, path, out, staging):
     """The file through kern.annibale.outbox, or None when that way does not work here."""
-    if round_dir != "-":
-        try:
-            reboot = (Path(round_dir) / "run/reboot.json").read_text(encoding="utf-8")
-            held = json.loads(reboot).get("left") == "running-held"
-        except (OSError, ValueError):
-            held = False
-        if not held:
-            return None   # run-auto.py owns the USB channel and stages its own logs in between
+    if not direct_round(round_dir):
+        return None   # run-auto.py owns the USB channel and stages its own logs in between
     result = rsh(round_dir, "outbox", path)
     m = re.search(rf"^outbox {re.escape(path)}: (\d+) of \1 bytes$", result.stdout, re.M)
     if result.returncode != 0 or m is None:
@@ -168,10 +201,18 @@ def main():
         # user's existing OUT.log or OUT.staged, even after a failed transfer.
         with tempfile.TemporaryDirectory(prefix=".k90-fetch-", dir=out.parent) as tmp:
             staging = Path(tmp)
+            received = staging / "received.bin"
+            done = via_usbmux(round_dir, path, received)
+            if done is not None:
+                if done == 0:
+                    count = received.stat().st_size
+                    received.replace(out)
+                    print(f"fetch: {path}: {count} bytes to {out} (usbmux)")
+                return done
             done = via_outbox(round_dir, path, out, staging)
             if done is not None:
                 return done
-            staged = staging / "received.bin"
+            staged = received
             with staged.open("wb") as stream:
                 complete = via_cat(round_dir, path, stream)
                 count = stream.tell()

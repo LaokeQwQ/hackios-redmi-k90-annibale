@@ -2,10 +2,25 @@
 """Converge to idle loader from its runtime, identified LK, or B-slot Android."""
 import json, os, re, subprocess, sys, time
 from pathlib import Path
+from lk_image import IMAGE_SENT, validate_loader_image
+try:
+    import usbmux
+except ImportError:
+    usbmux = None
+
 # The only argument is a new directory, and every run sends device commands: an option is refused here
 # before it becomes a directory name and a running kernel gets `oem stop'.
 if len(sys.argv)!=2 or sys.argv[1].startswith("-"):
     sys.exit("usage: recover-loader.py NEW_DIR   (records commands and saved logs in NEW_DIR)\n"+__doc__)
+
+
+loader_image = os.environ.get("LOADER_IMAGE")
+if loader_image:
+    try:
+        validate_loader_image(loader_image)
+    except (OSError, ValueError) as error:
+        sys.exit(f"LOADER_IMAGE: {error}")
+
 base=Path(sys.argv[1]);base.mkdir()
 records=[]
 # Bound enumeration, empty-serial polling, and Android boot-completion waits.
@@ -114,10 +129,10 @@ def native_to_loader(from_start=False):
     assert value(call(pre+["getvar","current-slot"]),"current-slot")=="a"
     assert value(call(pre+["getvar","slot-retry-count:a"]),"slot-retry-count:a")=="7"
     assert value(call(pre+["getvar","slot-unbootable:a"]),"slot-unbootable:a")=="no"
-    if os.environ.get("LOADER_IMAGE"):
+    if loader_image:
         # LK drops USB as it jumps to the image, so the client often reports a read failure for a boot that
         # proceeded; the enumeration poll below, not this return code, decides whether the loader came up.
-        call(pre+["boot",os.environ["LOADER_IMAGE"]],60,False)
+        call(pre+["boot",loader_image],60,False)
     else:
         call(pre+["reboot"])
     deadline=time.monotonic()+60
@@ -131,7 +146,10 @@ def native_to_loader(from_start=False):
         # As after a runtime reset: the host sees the loader near the end of its boot-menu window.
         time.sleep(0.05)
     call(["fastboot","-s","xnuloader","oem","recovery"])
-    return idle()
+    build = idle()
+    if loader_image:
+        print(IMAGE_SENT)
+    return build
 def converge_runtime():
     pre=["fastboot","-s","xnuloader"]
     assert value(call(pre+["getvar","product"]),"product")=="xnuloader"
@@ -158,7 +176,9 @@ def converge_runtime():
             return idle()
     terminal=r"(?:returned|returned-held|hung|hung-held)(?: [0-9a-fA-F]+ 0)?"
     name=state.split()[0]
-    if not re.fullmatch(terminal,state):
+    can_reset=re.fullmatch(terminal,state) is not None
+    # poweroff-usb retains the kernel log but does not establish quiescence.
+    if not can_reset and not re.fullmatch(r"poweroff-usb(?: [0-9a-fA-F]+ 0)?",state):
         call(pre+["oem","log"],8,False)
         call(pre+["get_staged",str(base/"unresolved.log")],40,False)
         raise AssertionError("kernel did not reach a supported quiescent state; reset not sent")
@@ -166,8 +186,10 @@ def converge_runtime():
     call(pre+["get_staged",str(base/(name+".log"))],40)
     call(pre+["oem","log"],8)
     call(pre+["get_staged",str(base/(name+"-serial.log"))],40)
+    if not can_reset:
+        raise AssertionError("poweroff-usb logs saved without resetting the loader")
     assert re.fullmatch(terminal,value(call(pre+["getvar","result"]),"result")),"kernel state changed before reset"
-    if os.environ.get("LOADER_IMAGE"):
+    if loader_image:
         assert configured,"runtime recovery with LOADER_IMAGE requires ANDROID_SERIAL"
         # Held resources forbid Android slot writes; reset into LK before selecting the slot.
         if name in ("returned-held","hung-held"):
@@ -190,6 +212,34 @@ def converge_runtime():
         # oem recovery must land inside the loader's boot-menu window, which the host sees near its end.
         time.sleep(0.05)
     raise AssertionError("loader did not enumerate after runtime reset")
+def converge_usbmux(dev):
+    started = time.monotonic()
+    try:
+        usbmux.K90SideChannelClient(device=dev).return_loader()
+        rc, out = 0, f"RETURN_LOADER acked (serial={dev.serial})"
+    except Exception as exc:
+        rc, out = 1, str(exc)
+    item = {"argv": ["usbmux", "return_loader", dev.serial], "rc": rc, "output": out,
+            "at": started, "seconds": time.monotonic() - started}
+    records.append(item)
+    (base / "commands.json").write_text(json.dumps(records, indent=2) + "\n")
+    assert rc == 0, item
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        found = fastboots()
+        assert found.count("xnuloader") <= 1, "duplicate loader enumeration after usbmux return"
+        if "xnuloader" in found:
+            assert found == ["xnuloader"], "ambiguous loader enumeration after usbmux return"
+            call(["fastboot", "-s", "xnuloader", "oem", "recovery"])
+            if loader_image:
+                assert configured, "usbmux recovery with LOADER_IMAGE requires ANDROID_SERIAL"
+                call(["fastboot", "-s", "xnuloader", "reboot-bootloader"])
+                return native_to_loader()
+            return idle()
+        time.sleep(0.05)
+    raise AssertionError("loader did not enumerate within 60 seconds after usbmux RETURN_LOADER")
+
+
 configured=os.environ.get("ANDROID_SERIAL")
 assert not configured or (configured!="xnuloader" and not any(c.isspace() for c in configured)),"invalid ANDROID_SERIAL"
 found=fastboots()
@@ -199,6 +249,13 @@ if "xnuloader" in found:
     build=converge_runtime()
     if restarted:print(RESTARTED)
     print("loader Fastboot idle and empty RAM verified (%s)"%build);sys.exit(0)
+if not found and usbmux is not None and os.environ.get("K90_TRANSPORT", "auto").strip().lower() != "fastboot":
+    mux_dev = usbmux.discover(timeout=1.5)
+    if mux_dev is not None:
+        build = converge_usbmux(mux_dev)
+        if restarted: print(RESTARTED)
+        print("loader Fastboot idle and empty RAM verified via usbmux (%s)" % build)
+        sys.exit(0)
 build=native_to_loader(True)
 if restarted:print(RESTARTED)
 print("identified native boot to idle loader; %s"%build)

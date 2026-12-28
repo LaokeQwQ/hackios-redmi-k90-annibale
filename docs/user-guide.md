@@ -1,10 +1,10 @@
 # 体验说明
 
-功能问题与后续验收集中在[待办目录](backlog/README.md)，当前项目状态见[进度表](plan/2026-10-23-tracking.md)。
+当前开放问题见 [GitHub Issues](https://github.com/iola1999/hackios-redmi-k90-annibale/issues)，项目进度见[进度表](plan/2026-10-23-tracking.md)。
 
 本文面向想在自己的 REDMI K90 上体验 iOS 26 的用户：从 Release 下载预构建包，在电脑上用自己的 IPSW 和手机固件合成引导镜像，再划分分区、写入系统盘并刷入引导镜像。全程不需要 Xcode 和 Docker。
 
-项目仍在实验阶段，目前只在一台 256 GB 的 K90 上验证过。写分区和刷机有风险，开始前请备份个人数据。
+项目处于实验阶段，目前只在一台 256 GB 的 K90 上验证过。写分区和刷机有风险，开始前请备份个人数据。
 
 ## 1. 交给 AI Agent
 
@@ -21,7 +21,7 @@
 - REDMI K90（代号 `annibale`），bootloader 已解锁（小米解锁会清空 `/data`，解锁前请先备份数据），Android 已用 Magisk 或 KernelSU 获取 root。
 - `/data` 剩余空间要能让出 iOS 的分区：系统盘 16 GiB，数据盘大小自选，其中末尾 32 MiB 划为 NVRAM 分区 `darwin_nvram`。写系统盘时还要在 `/data/local/tmp` 暂存单个最大约 9.8 GB 的文件。
 
-电脑（macOS 或 Linux；Windows 请用 WSL，未验证）：
+电脑（macOS 或 Linux）：
 
 - Python 3.10 或更新版本，以及 Python 包 `cryptography`（`pip install cryptography`，Ubuntu 也可以 `apt install python3-cryptography`）。
 - 7-Zip 23 或更新版本：macOS 用 `brew install sevenzip`，Ubuntu 24.04／Debian 12 用 `apt install 7zip`。
@@ -57,7 +57,7 @@ python3 tools/release/assemble.py ipsw ipsw
 
 ## 5. 读取手机固件
 
-GPU、Wi-Fi、蓝牙、Iris 视频固件、相机传感器模块与相机调校文件从你自己的手机读出，Android 开机并连接电脑后执行：
+GPU、Wi-Fi、蓝牙、Iris 视频固件、相机传感器模块与相机调校文件从你自己的手机读出，Android 开机并连接电脑后执行（`modem_<slot>` 与 `bluetooth_<slot>` 按当前 Android 所在槽位选择，下面以 `a` 槽为例，Android 在 `b` 槽时改读 `modem_b` 与 `bluetooth_b`）：
 
 ```sh
 mkdir -p fw/camera
@@ -83,6 +83,8 @@ adb -s "$ANDROID_SERIAL" pull "$IRIS_FIRMWARE_PATH" fw/vpu35_4v.mbn
 
 ## 6. 合成引导镜像
 
+REDMI K90 默认用 v1。全球版 POCO F8 Pro（2510DPC44G）可先按第 7 节临时启动 v3。确认菜单显示正常且能回到 Android 后，在下面的 `build` 命令中加上对应的 `--header-version` 参数。
+
 ```sh
 python3 tools/release/assemble.py build --ipsw ipsw --modem fw/modem_a.img.gz \
   --bluetooth fw/bluetooth_a.img.gz --zap fw/gen80000_zap.mbn --iris fw/vpu35_4v.mbn --camera fw/camera \
@@ -95,7 +97,15 @@ python3 tools/release/assemble.py build --ipsw ipsw --modem fw/modem_a.img.gz \
 
 ## 7. 临时启动，检查屏幕
 
-划分分区前，先从内存临时启动 Release 包里的 loader 外壳 `payload/loader-shell.img`，确认这台手机的屏幕能显示开机菜单。外壳里只有 loader，不带内核，这一步不写入手机：
+划分分区前，先在内存中启动发布包里的 loader，检查菜单显示和返回 Android 的操作。临时镜像只带启动菜单。按下表选择镜像和第 6 节的合成参数，升级时沿用同一版本。
+
+| 镜像头 | 临时启动文件 | 合成参数 |
+|---|---|---|
+| v1 | `payload/loader-shell.img` | 默认值 |
+| v3 | `payload/loader-shell-v3.img` | `--header-version 3` |
+| v4 | `payload/loader-shell-v4.img` | `--header-version 4` |
+
+下面以 v1 为例。选用 v3 或 v4 时，将第二条命令末尾的文件名替换为表中对应的文件。
 
 ```sh
 adb -s "$ANDROID_SERIAL" reboot bootloader
@@ -104,7 +114,7 @@ fastboot -s "$ANDROID_SERIAL" boot payload/loader-shell.img
 
 - 约 20 秒后屏幕出现「HACKIOS K90 BOOT MENU」和 5 秒倒计时，菜单项后面不显示槽位，因为两个 `boot` 分区里都还没有 loader 镜像。
 - 在倒计时内选「[2] BOOT ANDROID」并按电源键确认，手机重启回到 Android。不操作时倒计时结束后屏幕显示「NO KERNEL - FASTBOOT MODE」，进入 USB 调试模式，执行 `fastboot -s xnuloader reboot` 或长按电源键重启，同样回到 Android。
-- 屏幕一直黑屏或花屏时停止后续步骤，长按电源键回到 Android，并在 Issues 里附上手机型号与 Android 版本。loader 里的屏幕配置取自测试机，其他批次的屏幕可能不兼容。
+- 如果黑屏、花屏或无法正常返回 Android，停止分区和刷写。长按电源键重启后，记录手机型号、Android 版本和所用镜像头版本，附在 Issue 中。
 
 ## 8. 划分分区
 
@@ -127,7 +137,7 @@ python3 hackios-xnu-userland/tools/apfs/annfs-to-apfs.py --serial "$ANDROID_SERI
 
 ## 10. 刷入引导镜像
 
-先查当前 Android 所在的槽位，再把引导镜像刷进另一个槽位。下面以 Android 在 `b` 槽为例；Android 在 `a` 槽时改用 `boot_b` 与 `set_active b`：
+先确认第 6 节合成时使用的镜像头版本与临时启动成功的版本一致。查清当前 Android 所在的槽位后，把引导镜像刷进另一个槽位。下面以 Android 在 `b` 槽为例；Android 在 `a` 槽时改用 `boot_b` 与 `set_active b`：
 
 ```sh
 adb -s "$ANDROID_SERIAL" reboot bootloader
@@ -142,22 +152,22 @@ fastboot -s "$ANDROID_SERIAL" reboot
 ## 11. 日常使用与切换
 
 - 开机进 iOS 26：按电源键开机，开机菜单倒计时 5 秒后自动进入 iOS 26。
-- 从 iOS 退回 `xnuloader`：从 v0.3.0 起，开机前用数据线连接电脑并保持连接。五指同时按住屏幕 1.5 秒，内核会将 `/private/var` 脏块与元数据落盘、停止 Wi-Fi 并退回 `xnuloader`。此时 Fastboot 会一直等待，结束后用 `fastboot -s xnuloader reboot` 重启。未连接电脑时五指手势无效。
+- 从 iOS 退回 `xnuloader`：开机前用数据线连接电脑并保持连接。五指同时按住屏幕 1.5 秒，内核会将 `/private/var` 脏块与元数据落盘、停止 Wi-Fi 并退回 `xnuloader`。此时 Fastboot 会一直等待，结束后用 `fastboot -s xnuloader reboot` 重启。未连接电脑时五指手势无效。
 - 从 iOS 切回 Android：重启后在倒计时内选「[2] BOOT ANDROID」并按电源键确认，loader 会切换活动槽位并重启进入 Android。
-- 从 Android 切回 iOS：在 root 终端或 `adb shell` 里把活动槽位切到 loader 所在的槽位（`0` 对应 `a`，`1` 对应 `b`）并重启，例如 `su -c 'bootctl set-active-boot-slot 0 && reboot'`。
-- 若 `bootctl` 报 `Error getting bootctrl v1.0 module.`，先确认 loader 所在槽位。[HyperOS 4.0.6 用户](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10#issuecomment-7608078041)使用已安装的 TWRP，在「重启 → 切换槽位」中选中 loader 所在槽位后成功进入 iOS。
-- 联网：在「设置 → Wi-Fi」中加入网络，重启后自动保留。
-- 隔空投送：从 `v0.3.1` 起默认开启。打开 Wi-Fi 和蓝牙，从照片的分享菜单选择「隔空投送」。若对方看不到手机，可在控制中心临时选择「所有人（10 分钟）」。收到的图片可在「照片 → 图库」中查看。
-- 屏幕镜像：从 `v0.3.2` 起，手机和 Mac 接入同一局域网后，在 Mac 的「系统设置 → 通用 → 隔空投送与连续互通」中打开「隔空播放接收器」。若两端使用不同的 Apple 账户，可在可信网络中[允许同一网络中的用户连接](https://support.apple.com/zh-cn/guide/mac-help/mchl6a407f99/mac)。打开手机「控制中心 → 屏幕镜像」，选择 Mac，在 Mac 上接受请求。结束时在手机的同一面板点「停止镜像」。
-- 蜂窝：[v0.3.0](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/tag/v0.3.0) 已在测试机验证移动数据、VoNR 双向通话和短信。[v0.3.1](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/tag/v0.3.1) 验收时首次启动基带失败，重启后就绪。系统报告无 SIM 卡，该轮未复测蜂窝业务。
+- 从 Android 切回 iOS（免电脑，需 root）：在 root 终端或 `adb shell` 中直接用系统自带的 `service` 调用 AIDL `IBootControl` 切到 loader 所在槽位（`<目标槽位>` 为 `0` 对应 `a` 槽、`1` 对应 `b` 槽），再回读确认生效后重启：先执行 `su -c 'service call android.hardware.boot.IBootControl/default 9 i32 <目标槽位>'`，再执行 `su -c 'service call android.hardware.boot.IBootControl/default 1'`；待返回结果的第二个 32 位十六进制字变为目标槽位（`00000000` 为 `a` 槽、`00000001` 为 `b` 槽）后，执行 `su -c reboot`。
+- 切槽说明与替代方式：原厂 `user` 固件不含 `bootctl`，KernelSU 自带的旧版 HIDL `bootctl` 在 K90 的 AIDL HAL 上会报 `Error getting bootctrl v1.0 module.`，因此统一以 AIDL `IBootControl` 为准；无 root 或使用电脑时在 FASTBOOT 下执行 `fastboot -s "$ANDROID_SERIAL" set_active <loader槽位> && fastboot -s "$ANDROID_SERIAL" reboot`，也可在 TWRP「重启 → 切换槽位」中切换。完整原理与槽位判定见[双系统部署手册 §5.1](plan/dual-boot-setup.md#51-android-侧切槽原理与接口选择)。
+- 联网：在「设置 → Wi-Fi」中加入网络，重启后自动保留；连网后天气预报与主屏天气小组件随即自动刷新。
+- 隔空投送：默认开启。打开 Wi-Fi 和蓝牙，从照片的分享菜单选择「隔空投送」。若对方看不到手机，可在控制中心临时选择「所有人（10 分钟）」。收到的图片可在「照片 → 图库」中查看。
+- 屏幕镜像：手机和 Mac 接入同一局域网后，在 Mac 的「系统设置 → 通用 → 隔空投送与连续互通」中打开「隔空播放接收器」。若两端使用不同的 Apple 账户，可在可信网络中[允许同一网络中的用户连接](https://support.apple.com/zh-cn/guide/mac-help/mchl6a407f99/mac)。打开手机「控制中心 → 屏幕镜像」，选择 Mac，在 Mac 上接受请求。结束时在手机的同一面板点「停止镜像」。
+- 蜂窝：插入实体 SIM 卡后支持 5G SA／LTE 移动数据、VoNR 双向通话与短信收发。
+- [K90 控制](k90-control.md)随固件自动安装和更新，同一版本内手动卸载后不会强制重装。「电源」「性能」「性能悬浮窗」分别管理充电、运行性能与屏上信息，并内置本地 IPA 预检、可选的原生 USB 设备模式开关（默认保持 Fastboot 调试）及单次安全启动入口。新配置的指纹样式默认使用白色液态玻璃。无根环境和插件默认关闭，账户服务的适用范围见[使用指南](k90-control.md#4-apple-账户和-iauth)。
 - 安装应用：用 Safari 下载已解密的 `.ipa`／`.tipa`，文件保存在「文件」App 的「我的 iPhone > 下载」。打开主屏的「TrollStore」，点击右上角 `+` 并选择「Install IPA File」，通过文件选择器安装；也可在「文件」App 的共享菜单中用 TrollStore 打开，或通过 URL Scheme 安装。
 - 应用管理：「TrollStore」的「Apps」列表可打开或彻底卸载应用，可调试应用还提供「Open with JIT」。已安装应用跨正常重启保留，命令行安装与管理见[k90auto 说明](../tools/k90auto/README.md#7-payload-打包)。
 - 图标缓存：在「TrollStore」的「Settings」中选择「Rebuild Icon Cache」重建。
-- 通知栏下拉不够流畅时，可以把锁屏墙纸换成一张照片。测试机换成照片墙纸后，通知栏下拉从约 69 fps 提到约 112 fps；这次对比同时更新了系统版本，墙纸各占多少还没有单独测。[实测记录](analysis/2026-12-09-ui-gestures-120hz-baseline.md#5-v033-发布内核复测2026-12-16)
 
 ## 12. 升级
 
-先在[更新日志与升级说明](../CHANGELOG.md#1-升级说明)中查找已安装的版本。Release 的版本号是 `v主版本.次版本.修订号`，升级方式取决于哪一段变了。
+自行重封过 v3 或 v4 的设备，使用带对应临时镜像的发布包重新合成 `boot-ios.img`，更新其中的 loader。先在[更新日志与升级说明](../CHANGELOG.md#1-升级说明)中查找已安装的版本。Release 的版本号是 `v主版本.次版本.修订号`，升级方式取决于哪一段变了。
 
 - 只有修订号变化（例如 `v0.1.0` → `v0.1.1`）：按第 3、5、6 步合成新的 `boot-ios.img`，按第 10 步刷进 loader 所在的槽位即可，数据保留。第 4 步的 `ipsw/` 可以沿用。
 - 次版本号或主版本号变化：可能需要重写系统盘、调整分区或清空数据盘，按该版本的发布说明操作。
@@ -176,7 +186,7 @@ Android 系统更新对双系统的影响分三种情况。
 
 ## 14. 已知问题
 
-- 锁屏密码仅保护系统界面。K90 没有 Apple SEP，iOS 数据卷未启用原生文件数据保护。请勿依靠锁屏密码防止离线读取。[验证范围](analysis/2026-12-19-s33-passcode-ratchet.md)
-- 请暂时避开「还原所有设置」。[v0.2.8 用户反馈](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10#issuecomment-7608078041)操作后手机停在苹果标志和进度条超过 20 分钟。若已遇到，请保留原数据卷，记录是否看到开机菜单重新出现，并在 Issue 中反馈。
-- 只在一台测试机上验证过；屏幕、存储容量或 HyperOS 版本不同的机器可能无法显示或启动，先按第 7 步检查。
-- 功能完成情况见 [README](../README.md) 的进展表，排查方法见[排查与协作手册](plan/debugging-and-collaboration.md)。
+- 钥匙串类密钥已启用本机硬件绑定加密，但 K90 没有 Apple SEP，iOS 数据卷未启用原生逐文件数据保护，照片与普通应用文件仍可从数据分区离线读取。[保护范围](plan/2026-12-25-keychain-class-key-design.md)
+- 熄屏时五指退出手势无效，先点亮屏幕再操作。
+- 只在一台 256 GB 测试机上完成完整验证；其他容量或屏幕批次的机器切分区前先按第 7 步检查菜单显示和返回 Android 的操作。
+- 当前开放问题见 [GitHub Issues](https://github.com/iola1999/hackios-redmi-k90-annibale/issues)，功能完成情况见 [README](../README.md)，排查方法见[排查与协作手册](plan/debugging-and-collaboration.md)。

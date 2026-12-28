@@ -21,7 +21,7 @@ class HostReport(unittest.TestCase):
         self.tools.mkdir()
         for name in ("issue-coverage.py", "run-host-tests.py", "check-batch-clean.py"):
             shutil.copyfile(TOOLS / name, self.tools / name)
-        self.matrix = self.root / "docs/progress/2026-12-24-issue-coverage.md"
+        self.matrix = self.root / "docs/progress/2026-12-28-issue-coverage.md"
         self.matrix.parent.mkdir(parents=True)
         self.out = self.root / "result.json"
         self.one = self.tools / "release/test-one.py"

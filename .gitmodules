@@ -8,5 +8,5 @@
 	branch = main
 [submodule "TrollStore"]
 	path = TrollStore
-	url = https://github.com/iola1999/TrollStore.git
+	url = https://github.com/iola1999/TrollStore-redmi-k90-annibale.git
 	branch = k90-port

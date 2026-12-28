@@ -8,6 +8,8 @@ Usage:
     python3 tools/k90auto/fb_filmstrip.py --arm 4 --scanout --usb-shots 8 --out-dir out/rec-scanout
   Offline analysis:
     python3 tools/k90auto/fb_filmstrip.py --recording out/rec-prefs/recording.bin --log out/rec-prefs/loader.log --out-dir out/rec-prefs
+  Inspect layer changes and the latest non-streaming recording log without matching them to pixels:
+    python3 tools/k90auto/fb_filmstrip.py --log out/rec-prefs/loader.log --out-dir out/rec-prefs
 """
 import argparse
 import json
@@ -30,9 +32,21 @@ RSH = HERE / "rsh.py"
 RE_TL_REC = re.compile(
     r"tl: rec (\d+) swap (\d+) us (\d+) buf (-?\d+) drew (\d+) "
     r"set (0x[0-9a-fA-F]+) clr (0x[0-9a-fA-F]+) sids ([\d,]+) "
-    r"band (-?\d+)\.\.(-?\d+) bseq (\d+)->(\d+) all (\d+)"
+    r"band (-?\d+)\.\.(-?\d+) bseq (\d+)->(\d+) all ([01])\b"
 )
+RE_REC_MASKS = re.compile(
+    r"resolved=(?P<resolved>0x[\da-fA-F]) en=(?P<en>0x[\da-fA-F]) "
+    r"empty_src=(?P<empty_src>0x[\da-fA-F]) empty_dst=(?P<empty_dst>0x[\da-fA-F])"
+    r"(?: direct=(?P<direct>[01]) fmt=(?P<fmt>0x[\da-fA-F]{8}))?"
+)
+RE_LATCH = re.compile(r"tl: l (\d+) at (\d+) frame (\d+) source ctl_flush(?:\s|$)")
 RE_TL_SWAP = re.compile(r"tl: s (\d+) (\d+) (\d+) (\S+) at (\d+)")
+RE_LAYER_CHANGE = re.compile(
+    r"\bswap #(?P<shown>\d+): surfaces in layers (?P<layers>0x[0-9a-fA-F]+) now "
+    r"\((?P<previous>0x[0-9a-fA-F]+) before\): (?P<sids>\d+ \d+ \d+ \d+)(?=\s|$)"
+    r"(?: swap_id=(?P<swap_id>\d+) set=(?P<set>0x[0-9a-fA-F]+) clr=(?P<clr>0x[0-9a-fA-F]+) "
+    r"direct=(?P<direct>[01]) drew=(?P<drew>[01]) black=(?P<black>[01])\b)?"
+)
 RE_GPU_ERR = re.compile(
     r"(command buffer failed: .*|the draw failed: .*|"
     r"no page table for GPU address .*|no GPU addresses for a buffer .*|"
@@ -63,6 +77,7 @@ def load_rwrec(path: Path):
         pics = pics[oldest:] + pics[:oldest]
     return {
         "began_s": began_ns / 1e9,
+        "oldest": oldest if oldest < count else 0,
         "width": w,
         "height": h,
         "times_s": times_s,
@@ -70,22 +85,54 @@ def load_rwrec(path: Path):
     }
 
 
-def parse_logs(log_text: str, began_s: float, duration_s: float):
+def slot0_state(tl):
+    if not tl or tl.get("set") is None or tl.get("clr") is None:
+        return "unknown"
+    sids = tl["sids"].split(",")
+    if len(sids) != 4 or not all(sids):
+        return "incomplete"
+    # SwapSetLayer(NULL) marks the slot in both masks. An omitted slot has neither bit.
+    state = int(tl["set"], 16) & 1, int(tl["clr"], 16) & 1, int(sids[0]) != 0
+    return {(0, 0, False): "omitted", (0, 0, True): "retained",
+            (1, 1, False): "cleared", (1, 0, True): "submitted"}.get(state, "inconsistent")
+
+
+def parse_logs(lines, latest_only):
     rec_meta = {}
     swaps = {}
+    layer_changes = []
     gpu_errors = []
-    start_us = int(began_s * 1e6) - 200_000
-    end_us = int((began_s + max(duration_s, 0.0) + 1.0) * 1e6)
-    # Keep the latest recording session in log_text if multiple rec_arm runs exist.
-    sessions = [[]]
-    for line in log_text.splitlines():
+    incomplete = 0
+    pending = None
+    latch_index = 0
+    for line_num, line in enumerate(lines, 1):
+        # Layer transitions have no timestamp or recording index. Preserve log order across sessions.
+        if "surfaces in layers" in line and (change := RE_LAYER_CHANGE.search(line)):
+            row = change.groupdict()
+            for key in ("shown", "swap_id", "direct", "drew", "black"):
+                if row[key] is not None:
+                    row[key] = int(row[key])
+            row["sids"] = row["sids"].replace(" ", ",")
+            row["slot0"] = slot0_state(row)
+            row["line"] = line_num
+            layer_changes.append(row)
+        if "armed runtime recording" in line:
+            swaps.clear()
         if "armed runtime recording" in line or "recording begins at" in line:
-            if sessions[-1]:
-                sessions.append([])
-        m = RE_TL_REC.search(line)
-        if m:
-            sessions[-1].append(m)
-            continue
+            pending = None
+            latch_index += 1
+            if latest_only:
+                rec_meta.clear()
+                incomplete = 0
+        # show() records the programmed buffer. The presenter observes CTL_FLUSH
+        # before the next recording. Swap numbers can skip or be reused.
+        if "tl: l " in line:
+            latch_index += 1
+            if pending and (latch := RE_LATCH.search(line)):
+                swap, at, counter = map(int, latch.groups())
+                if swap == pending["swap"] and at >= pending["us"]:
+                    pending["latch"] = {"us": at, "frame": counter, "index": latch_index}
+            pending = None
         ms = RE_TL_SWAP.search(line)
         if ms:
             swaps[int(ms.group(1))] = {
@@ -94,17 +141,26 @@ def parse_logs(log_text: str, began_s: float, duration_s: float):
                 "proc": ms.group(4),
                 "submit_us": int(ms.group(5)),
             }
-        me = RE_GPU_ERR.search(line)
-        if me:
-            gpu_errors.append(me.group(1).strip())
-    chosen = sessions[-1] if sessions[-1] else (sessions[-2] if len(sessions) >= 2 else [])
-    for m in chosen:
+        if "tl: rec " not in line:
+            me = RE_GPU_ERR.search(line)
+            if me:
+                gpu_errors.append(me.group(1).strip())
+            continue
+        pending = None
+        m = RE_TL_REC.search(line)
+        if not m:
+            incomplete += 1
+            continue
         idx = int(m.group(1))
         us = int(m.group(3))
-        if began_s > 0 and not (start_us <= us <= end_us):
-            continue
         swap_id = int(m.group(2))
-        rec_meta[idx] = {
+        # All four masks have one bit per slot. A cut suffix cannot prove absence.
+        suffix = line[m.end():].strip()
+        masks = RE_REC_MASKS.fullmatch(suffix)
+        if suffix and not masks:
+            incomplete += 1
+        ids = m.group(8).split(",")
+        row = {
             "swap": swap_id,
             "us": us,
             "buf": int(m.group(4)),
@@ -112,12 +168,47 @@ def parse_logs(log_text: str, began_s: float, duration_s: float):
             "set": m.group(6),
             "clr": m.group(7),
             "sids": m.group(8),
+            "named": hex(sum(1 << i for i, sid in enumerate(ids) if int(sid))) if len(ids) == 4 and all(ids) else None,
+            **(masks.groupdict() if masks else dict.fromkeys(RE_REC_MASKS.groupindex)),
             "band": [int(m.group(9)), int(m.group(10))],
             "bseq": [int(m.group(11)), int(m.group(12))],
             "all": int(m.group(13)),
-            "submit": swaps.get(swap_id),
+            "submit": swaps.pop(swap_id, None),
+            "latch": None,
         }
-    return rec_meta, gpu_errors[-20:]
+        if row["direct"] is not None:
+            row["direct"] = int(row["direct"])
+        rec_meta.setdefault(idx, []).append(row)
+        if row["drew"]:
+            pending = row
+    return rec_meta, gpu_errors[-20:], incomplete, layer_changes
+
+
+def frame_log(records, frame_us):
+    if not records:
+        return None, "missing"
+    # The header and frame times are independently rounded to nanoseconds.
+    matches = [tl for tl in records if abs(tl["us"] - frame_us) <= 1]
+    if len(matches) == 1:
+        return matches[0], "matched"
+    return None, "ambiguous" if matches else "time_mismatch"
+
+
+def latch_stats(rows):
+    """Attach observed hardware timing only to uniquely matched recording frames."""
+    previous = None
+    for i, row in enumerate(rows):
+        tl = row["tl"] if row["tl_match"] == "matched" else None
+        current = tl.get("latch") if tl else None
+        row["latch_status"] = ("unmatched" if not tl else "not_drawn" if not tl["drew"]
+                               else "latched" if current else "unconfirmed")
+        row["refreshes_to_next"] = row["observation_gap_us"] = None
+        if current and previous and current["index"] == previous["index"] + 1 and current["us"] > previous["us"]:
+            rows[i - 1]["observation_gap_us"] = current["us"] - previous["us"]
+            delta = (current["frame"] - previous["frame"]) & 0xffffffff
+            if previous["frame"] and 0 < delta <= 240:  # IOMobileFramebuffer::noteLatch
+                rows[i - 1]["refreshes_to_next"] = delta
+        previous = current
 
 
 def cell_mad(a: np.ndarray, b: np.ndarray, cell: int = 16) -> np.ndarray:
@@ -208,6 +299,9 @@ def analyze_recording(rec: dict, rec_meta: dict = None, cell: int = 16):
     dark_fracs = [float((p.max(axis=2) <= 12).mean()) for p in pics]
 
     for i, pic in enumerate(pics):
+        # RWREC003 stores a physical buffer index even after the ring wraps.
+        idx = (rec["oldest"] + i) % nframes
+        tl, match = frame_log(rec_meta.get(idx), round((rec["began_s"] + times[i]) * 1e6))
         step_diff = float(np.abs(pic.astype(np.int16) - pics[i - 1].astype(np.int16)).mean()) if i > 0 else 0.0
         identical_prev = bool(i > 0 and np.array_equal(pic, pics[i - 1]))
         frame_stats.append({
@@ -217,9 +311,14 @@ def analyze_recording(rec: dict, rec_meta: dict = None, cell: int = 16):
             "dark_frac": round(dark_fracs[i], 3),
             "mad_prev": round(step_diff, 2),
             "identical_prev": identical_prev,
-            "tl": rec_meta.get(i),
+            "rec_idx": idx,
+            "tl": tl,
+            "tl_match": match,
+            "slot0": slot0_state(tl),
             "flags": [],
         })
+
+    latch_stats(frame_stats)
 
     # 1. BLACK_FLASH: transient near-black frame surrounded by bright content within <= 4 frames
     for i in range(nframes):
@@ -424,7 +523,7 @@ def compare_usb_shots(rec: dict, folder: Path):
     if not index.is_file() or not rec["pics"]:
         return []
     h, w = rec["height"], rec["width"]
-    # Mirror the kernel's 3x downsampling. Skip the status bar and bottom controls.
+    # Skip the status bar and bottom controls.
     y0, y1 = h * 8 // 100, h * 92 // 100
     margin = max(1, (y1 - y0) // 10)
     rows = np.arange(margin, y1 - y0 - margin)
@@ -437,9 +536,12 @@ def compare_usb_shots(rec: dict, folder: Path):
             continue
         path = folder / shot["file"]
         width, height, _, fmt = shotraw.inspect_shot(path)
-        if (height // 3, width // 3, fmt) != (h, w, "bgra"):
+        # RWREC003 stores the floor-divided dimensions, but not rec_step.
+        steps = [s for s in range(2, 9) if (height // s, width // s) == (h, w)]
+        if fmt != "bgra" or len(steps) != 1:
             continue
-        pic = shotraw.decode_shot_rgb(path)[3 * y0 + 1:3 * y1:3, 1:3 * w:12]
+        step = steps[0]
+        pic = shotraw.decode_shot_rgb(path)[step * y0 + 1:step * y1:step, 1:step * w:4 * step]
         row_error = np.abs(refs - pic).mean(axis=(2, 3))
         prefix = row_error.cumsum(axis=1)
         total = prefix[:, -1:]
@@ -449,9 +551,9 @@ def compare_usb_shots(rec: dict, folder: Path):
         cut = int(split_error.argmin())
         first, last = int(top[:, cut].argmin()), int(bottom[:, cut].argmin())
         match = int(total.argmin())
-        results.append({"shot": path.name, "single_frame": match,
+        results.append({"shot": path.name, "rec_step": step, "single_frame": match,
                         "single_mae": round(float(total[match, 0]) / (y1 - y0), 2),
-                        "split_y": int(3 * (y0 + rows[cut]) + 1),
+                        "split_y": int(step * (y0 + rows[cut]) + 1),
                         "top_frame": first, "bottom_frame": last,
                         "frame_gap_ms": round((rec["times_s"][last] - rec["times_s"][first]) * 1000, 2),
                         "split_mae": round(float(split_error[cut]) / (y1 - y0), 2)})
@@ -467,7 +569,7 @@ def main():
                     help="take N USB screenshots while the held device records")
     ap.add_argument("--round-dir", type=Path, default=None, help="active run-auto round dir (omit for '-')")
     ap.add_argument("--recording", type=Path, default=None, help="existing RWREC003 .bin file")
-    ap.add_argument("--log", type=Path, default=None, help="optional loader/kernel log with tl: lines")
+    ap.add_argument("--log", type=Path, default=None, help="loader/kernel log with layer changes or tl: records")
     ap.add_argument("--out-dir", type=Path, required=True, help="directory for filmstrip.png and report.json")
     ap.add_argument("--cols", type=int, default=6)
     ap.add_argument("--max-tiles", type=int, default=48)
@@ -479,14 +581,34 @@ def main():
         rec_path, log_path = capture_live(args, args.out_dir)
     elif args.recording is not None:
         rec_path, log_path = args.recording, args.log
+    elif args.log is not None:
+        rec_path, log_path = None, args.log
     else:
-        ap.error("provide either --arm SECS or --recording FILE.bin")
+        ap.error("provide --arm SECS, --recording FILE.bin or --log FILE")
+
+    rec_meta, gpu_errors, incomplete, layer_changes = {}, [], 0, []
+    if log_path is not None and log_path.is_file():
+        with log_path.open(errors="replace") as lines:
+            rec_meta, gpu_errors, incomplete, layer_changes = parse_logs(lines, latest_only=rec_path is None)
+    elif rec_path is None:
+        ap.error(f"log file not found: {log_path}")
+    if rec_path is None:
+        rows = [{"rec_idx": idx, "tl": tl, "slot0": slot0_state(tl),
+                 "tl_match": "ambiguous" if len(records) > 1 else "log_only"}
+                for idx, records in rec_meta.items() for tl in records]
+        rows.sort(key=lambda row: row["tl"]["us"])
+        note = ("Sparse layer logs cannot establish duration. A matching RWREC003 recording is needed "
+                "to check for visible flashes.")
+        report = {"recording": None, "tl_correlated_frames": 0, "tl_incomplete_lines": incomplete,
+                  "frame_stats": rows, "layer_changes": layer_changes, "note": note}
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        (args.out_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(f"fb_filmstrip: {len(rows)} tl: rec entries, {incomplete} incomplete lines, "
+              f"{len(layer_changes)} layer changes. {note}")
+        return
 
     rec = load_rwrec(rec_path)
     duration_s = rec["times_s"][-1] if rec["times_s"] else 0.0
-    rec_meta, gpu_errors = ({}, [])
-    if log_path is not None and log_path.is_file():
-        rec_meta, gpu_errors = parse_logs(log_path.read_text(errors="replace"), rec["began_s"], duration_s)
 
     analysis = analyze_recording(rec, rec_meta=rec_meta)
     filmstrip_png = args.out_dir / "filmstrip.png"
@@ -502,7 +624,9 @@ def main():
         "frames": len(rec["pics"]),
         "duration_ms": round(duration_s * 1000.0, 2),
         "began_s": round(rec["began_s"], 3),
-        "tl_correlated_frames": len(rec_meta),
+        "tl_correlated_frames": sum(st["tl"] is not None for st in analysis["frame_stats"]),
+        "tl_incomplete_lines": incomplete,
+        "layer_changes": layer_changes,
         "gpu_errors": gpu_errors,
         "anomaly_counts": counts,
         "anomalies": analysis["anomalies"],

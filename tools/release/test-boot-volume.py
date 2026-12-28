@@ -75,7 +75,7 @@ class BootVolume(unittest.TestCase):
         for name in assemble.DMGS:
             (self.work / f"{name}.dmg").write_bytes(b"x")
         args = SimpleNamespace(ipsw=self.work, modem=self.air, bluetooth=self.air, zap=self.air,
-                               iris=None, output=self.work / "out", wifi_mac_file=None)
+                               iris=None, output=self.work / "out", header_version=1, wifi_mac_file=None)
         for legacy in (True, False):
             with self.subTest(legacy=legacy):
                 self.air.chmod(0o644 if legacy else 0o755)
@@ -88,9 +88,11 @@ class BootVolume(unittest.TestCase):
                 if not legacy:
                     section["mode"] = 0o755
                 manifest = {"root": section, "volume": "annibale", "expected": expected,
+                            "files": {"payload/loader-shell.img": "fixture"},
                             "ios": {"dmg_bytes": dict.fromkeys(assemble.DMGS, 1)}}
 
-                def seal(root, payload, image, address=None):
+                def seal(root, payload, image, address=None, **options):
+                    self.assertEqual(options["header_version"], args.header_version)
                     self.assertEqual(assemble.digest(root), expected["root_sha256"])
                     image.write_bytes(b"ok")
 
@@ -125,6 +127,44 @@ class BootVolume(unittest.TestCase):
             boot.check_tree(dest)
         self.assertEqual(self.root.stat().st_mode & 0o7777, 0o700)
         self.assertEqual(self.work.stat().st_mode & 0o7777, 0o700)
+
+    def test_new_firmware_directory_counts_only_direct_root_children(self):
+        self.pack()
+        before, _ = boot.records(self.image, "annibale")
+        boot.stage_root(self.root)
+        fw = self.root / "fw"
+        fw.mkdir()
+        fw.chmod(0o755)
+        (fw / "sample").write_bytes(b"fixture")
+        self.pack()
+        after, _ = boot.records(self.image, "annibale")
+        added = {"/fw", "/fw/sample"}
+        self.assertEqual(set(after) - set(before), added)
+        counts = [before["/"]["nlink"], after["/"]["nlink"]]
+        self.assertEqual(counts[1], counts[0] + 1)
+        changes = {path: {"sha256": [None, after[path]["sha256"]]} for path in added}
+        changes["/"] = {"nlink": counts}
+        boot.check_changes(changes, added, before=before, after=after)
+
+        # A legacy root may need the permitted mode repair at the same time.
+        legacy = {**before, "/": {**before["/"], "mode": 0o40700}}
+        repaired = {**changes, "/": {"nlink": counts, "mode": [0o40700, 0o40755]}}
+        boot.check_changes(repaired, added, before=legacy, after=after)
+        with self.assertRaises(ValueError):
+            boot.check_changes(changes, added)  # no inode evidence
+        with self.assertRaises(ValueError):
+            boot.check_changes(changes, {"/fw/sample"}, before=before, after=after)
+        with self.assertRaises(ValueError):
+            boot.check_changes({"/": {"nlink": counts[::-1]}}, added, before=after, after=before)
+        with self.assertRaises(ValueError):
+            boot.check_changes({**changes, "/": {"nlink": [counts[0], counts[1] + 1]}},
+                               added, before=before, after=after)
+        with self.assertRaises(ValueError):
+            # Even a matching +1 delta is insufficient if both counts are wrong.
+            shifted = [n + 1 for n in counts]
+            boot.check_changes({**changes, "/": {"nlink": shifted}}, added,
+                               before={**before, "/": {**before["/"], "nlink": shifted[0]}},
+                               after={**after, "/": {**after["/"], "nlink": shifted[1]}})
 
     def test_metadata_changes_are_scoped(self):
         air = {"mode": [0o100644, 0o100755]}

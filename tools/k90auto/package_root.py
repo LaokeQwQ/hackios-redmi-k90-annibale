@@ -14,6 +14,7 @@ AUDIO_INPUTS = (
     "userland/src/services/audio_plugin_output.inc",
     "userland/src/services/audio_plugin_actuator.inc",
     "userland/src/services/audio_plugin_codec.inc",
+    "userland/src/services/audio_plugin_controls.inc",
     "userland/src/services/annibale_audio.h",
 )
 BLUETOOL_INPUT = "userland/src/services/bluetool.c"
@@ -26,12 +27,31 @@ RUNTIME_FILES = {
     "input26_sha256": "/bin/input26-service",
     "annsh_sha256": "/bin/annsh",
     "orientd_sha256": "/bin/orientd",
+    "remoted_sha256": "/bin/annibale-remoted",
 }
+# Match the pack producer's always-present services, including their job
+# descriptions. A matching binary alone does not establish source freshness.
+SERVICE_SOURCES = (
+    "userland/src/apps/orientd.c",
+    "userland/com.annibale.orientd.plist",
+    "userland/src/apps/annibale_remoted.c",
+    "userland/src/apps/annibale_remoted_proto.h",
+    "userland/com.annibale.remoted.plist",
+)
 INPUT_SOURCES = (
     "userland/src/annibale_boot_args.h",
     "userland/src/services/annibale_input.h",
     "userland/src/services/input26_service.c",
     "userland/src/services/input26_service.entitlements",
+    "userland/src/services/input26_touch.inc",
+    "userland/src/services/input26_ext_hid.c",
+    "userland/src/services/input26_ext_hid.h",
+    "userland/src/services/annibale_ext_hid.h",
+    "userland/src/services/annibale_ext_hid_ios.h",
+    "userland/src/services/input26_pedometer.inc",
+    "userland/src/services/input26_environment.inc",
+    "userland/src/services/input26_thermal.inc",
+    "userland/src/services/input26_als_color.h",
     "userland/src/services/input26_pollers.inc",
     "userland/src/services/input26_sensor_reader.inc",
     "userland/src/services/input26_mag.c",
@@ -132,22 +152,50 @@ def check_tree(root, *, legacy=False):
     check_access(modes, legacy=legacy)
 
 
-def check_changes(changes, expected):
+def _check_root_changes(changes, expected, before, after):
+    diff = changes.get("/", {})
+    allowed = {}
+    if "mode" in diff:
+        allowed["mode"] = [stat.S_IFDIR | 0o700, stat.S_IFDIR | ROOT_MODE]
+    if before is not None and after is not None and "/" in before and "/" in after:
+        # APFS directories store the immediate child count in the nlink field.
+        # Creating /fw adds one to inode 2; files under /fw do not add more.
+        old, new = ({name for name in tree if name != "/" and posixpath.dirname(name) == "/"}
+                    for tree in (before, after))
+        added = new - old
+        if old - new or not added.issubset(expected) or not added.issubset(changes):
+            raise ValueError("unexpected boot volume root children")
+        counts = [len(old), len(new)]
+        if [before["/"].get("nlink"), after["/"].get("nlink")] != counts:
+            raise ValueError("boot volume root count does not match direct children")
+        if added:
+            allowed["nlink"] = counts
+    if diff != allowed:
+        raise ValueError(f"unexpected root metadata change: {sorted(diff)}")
+
+
+def check_changes(changes, expected, *, before=None, after=None, check_change=None):
     """Permit only the two mode corrections made by this packer, never a type or owner change."""
+    _check_root_changes(changes, expected, before, after)
     allowed = {"sha256", "xattrs", "internal_flags", "nlink"}
     for path, diff in changes.items():
         if path == "/":
-            if diff != {"mode": [stat.S_IFDIR | 0o700, stat.S_IFDIR | ROOT_MODE]}:
-                raise ValueError(f"unexpected root metadata change: {sorted(diff)}")
             continue
         if path not in expected:
             raise ValueError(f"unexpected boot file change: {path}")
         fields = set(diff)
         if path == AIR and "mode" in fields:
-            before, after = diff["mode"]
-            if before not in (0o100600, 0o100644, 0o100700) or after != 0o100755:
-                raise ValueError(f"unexpected AIR mode transition {before:o} -> {after:o}")
+            old_mode, new_mode = diff["mode"]
+            if old_mode not in (0o100600, 0o100644, 0o100700) or new_mode != 0o100755:
+                raise ValueError(f"unexpected AIR mode transition {old_mode:o} -> {new_mode:o}")
             fields.remove("mode")
+        if "bsd_flags" in fields and check_change is not None:
+            # A new payload may cross the compression threshold in the same
+            # transaction as the AIR mode repair. Verify all remaining metadata.
+            if before is None or after is None or path not in before or path not in after:
+                raise ValueError(f"{path}: missing metadata for compression change")
+            check_change(path, {k: diff[k] for k in fields}, before[path], after[path])
+            fields.remove("bsd_flags")
         if not fields <= allowed:
             raise ValueError(f"{path}: unexpected metadata change: {sorted(fields - allowed)}")
 

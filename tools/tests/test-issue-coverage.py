@@ -40,6 +40,22 @@ class CoverageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool["compare"](self.matrix, self.snapshot)
 
+    def test_upstream_renames_preserve_local_snapshot_keys(self):
+        for repo in names[1:]:
+            name = repo + "-redmi-k90-annibale"
+            current = dict(record(4), html_url=tool["URL"] + name + "/issues/4")
+            self.assertEqual(tool["metadata"]([current], repo)[4], ("open", 1, when))
+            with self.assertRaises(ValueError):
+                tool["metadata"]([current], names[0])
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="")) as run:
+                tool["live"](repo)
+                self.assertIn("/" + name + "/issues?", " ".join(run.call_args.args[0]))
+
+    def test_project_fixture_reference_is_registered(self):
+        cases = {}
+        tool["reviewed"](row(17).replace("evidence", "`P:android-companion`"), cases=cases)
+        self.assertEqual(cases[17], {tool["ROOT"] / "tools/tests/test-android-companion.py"})
+
     def test_changes_and_wrong_repo(self):
         for change in (dict(state="closed"), dict(comments=2), dict(updated_at="2026-12-24T02:00:00Z"),
                        dict(html_url=base + "15"), dict(discussion=[]), dict(number=True)):

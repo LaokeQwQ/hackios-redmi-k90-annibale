@@ -1,6 +1,6 @@
 # 待办与候选
 
-社区分支按[上游全量清单](../progress/2026-12-24-issue-coverage.md)复核新增与重开的问题。最先实测唤醒、截图、视频模式、蜂窝与蓝牙；未跑的硬件场景不能按上游关闭状态划掉。
+社区分支按[上游全量清单](../progress/2026-12-28-issue-coverage.md)复核新增与重开的问题。最先实测唤醒、截图、视频模式、蜂窝与蓝牙；未跑的硬件场景不能按上游关闭状态划掉。
 
 这里集中项目尚未完成的实现、验证和研究事项，供后续选择任务。2026-11-12 首次整理，2026-11-27 同步批 1～批 10 实测更新；原分析、实测和已完成结果继续保留在来源文档。项目概况见[进度表](../plan/2026-10-23-tracking.md)，文档分类见[文档入口](../README.md)。
 
@@ -28,7 +28,7 @@
 | 性能、图形与传感器主线（批 7～批 10） | [批 7 用户可感知问题](../progress/2026-11-27-batch7-user-visible.md)、[批 8 性能归因](../progress/2026-11-27-batch8-opening.md)、[批 9 收官与批 10 开局](../progress/2026-11-27-batch9-opening.md) |
 | 相机与多媒体（批 2～批 6 延续） | [多媒体设计](../analysis/2026-11-11-multimedia-root-causes-and-design.md)、[多媒体验证](../analysis/2026-11-11-multimedia-validation.md)、[批 6 进展](../progress/2026-11-26-batch6-stall-verdict.md) |
 | 早期系统与硬件对齐方案（历史批次与设计蓝图） | [系统后续事项](../plan/2026-11-12-system-followup.md)、[性能与原生硬件对齐改造方案](../plan/2026-11-14-performance-and-native-alignment-plan.md)、[v0.2.0 后续批次](../plan/2026-11-16-followup.md) |
-| 上游参考 | [11-12 上游与同类项目对照](../analysis/2026-11-12-upstream-review.md)，包含 HakiOS、UniXNU、Pagani、Mesa 与 Mu-Silicium |
+| 上游参考 | [12-27 iDroid 参考对照](../analysis/2026-12-27-idroid-reference-review.md)；[12-25 UniXNU 更新对照](../analysis/2026-12-25-unixnu-changelog-review.md)与 [NativeMetal 核查](../analysis/2026-12-25-unixnu-nativemetal.md)；[11-12 上游与同类项目对照](../analysis/2026-11-12-upstream-review.md)，包含 HakiOS、UniXNU、Pagani、Mesa 与 Mu-Silicium |
 
 历史批次用于查找原始结果和回归条件。接续任务前核对现行状态、专题中的最新结果、运行载荷和修改范围。尚无本机结果的上游修复保持候选状态。
 

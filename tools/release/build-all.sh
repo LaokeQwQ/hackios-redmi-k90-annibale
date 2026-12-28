@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build everything tools/release/build-release.py packs, in a fresh clone of the workspace
 # (docs/development.md §10). The inputs that are not in the repositories have to be in place first:
-#   hackios-xnu-kernel/out/ipsw/v57/26/{os,systemos,appos}.dmg   the IPSW's images (§3)
+#   hackios-xnu-kernel/out/ipsw/v57/26/{os,systemos,appos}.dmg,kernelcache.release.v57.macho   the IPSW's images (§3)
 #   hackios-xnu-userland/fw-gpu, fw-camera, hackios-xnu-kernel/out/fw-{wifi,bt,iris}   the phone's (§4)
 #   $LOADER_IMAGE (default hackios-xnu-kernel/out/handoff-loader-limit.img)   the reference loader image
 #   the hackios-dev Docker image (docker/build.sh) and the host tools of the Mesa build
@@ -58,7 +58,7 @@ userland() (
 	# Keep the USBHost match in the staged lockdown job in sync with package()'s release profile.
 	# Screen Time is added by package.py's REST pass; these flags are inherited by mkjobs.py.
 	SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" \
-		IOS=../ios26 COMPILE_ONLY=1 SHARE=1 bash build.sh
+		IOS=../ios26 COMPILE_ONLY=1 SHARE=1 AV_TEST=0 bash build.sh
 	SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" \
 		FLASHBOOT=1 FLASHBOOT_ONLY=1 CRYPTEXES=flash bash build.sh
 )
@@ -66,6 +66,11 @@ userland() (
 mesa() {
 	docker run --rm -v "$R":/work -w /work/hackios-xnu-userland hackios-dev:latest bash -c \
 		'PREPARE=1 VERSION=26.2.5 SHA256=794b3d1729075dae7ebd47c7283b7ca0cdb5dec668f7f11cc0a5d82f6138a0a5 REBASE=26 tools/mk-mesa.sh'
+	if [ -z "${AIR_VENV:-}" ] && [ ! -x /tmp/mesa-rebase/venv/bin/meson ]; then
+		local meson_bin
+		meson_bin=$(command -v meson 2>/dev/null || true)
+		[ -n "$meson_bin" ] && export AIR_VENV=$(dirname "$meson_bin")
+	fi
 	[ -d "$K/out/ios26-resume/mesa-arm64e" ] || python3 tools/k90auto/setup-mesa-arm64e.py
 	python3 tools/k90auto/build-air.py
 }
@@ -73,7 +78,7 @@ mesa() {
 package() {
 	# Release images carry the usage services so Settings can populate Screen Time and battery history.
 	# Keep overrides for comparison builds; the package diagnostics still reject stale/mismatched caches.
-	AX="" SHARE=1 REST=1 POWERLOG_TRIAL="${POWERLOG_TRIAL:-1}" SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" python3 tools/k90auto/package.py
+	AX="" AV_TEST=0 SHARE=1 REST=1 POWERLOG_TRIAL="${POWERLOG_TRIAL:-1}" SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" python3 tools/k90auto/package.py
 }
 
 loader() {
@@ -81,10 +86,15 @@ loader() {
 	# without RELEASE_VERSION, build.sh names the commit (and "-dirty") as the loader's version
 	(cd "$K" && env ${RELEASE_VERSION:+LOADER_VERSION="$RELEASE_VERSION"} EXTRA_CFLAGS=-DDIRECT_PHONE_PLAT \
 		BUILD_ID="$(git log -1 --format=%H -- xnuloader)" xnuloader/build.sh)
-	python3 "$K/xnuloader/mkstandalone.py" --no-lz4 --kernel "$K/out/xnu12377-local.bin" \
+	local kc="$K/out/ipsw/v57/26/kernelcache.release.v57.macho"
+	[ -f "$kc" ] || kc="$K/out/ipsw/v57/26/kernelcache.macho"
+	# Keep out/xnu12377-local.bin uninjected for build-release.py --kernel; inject a temporary copy for --expect-boot.
+	python3 "$K/tools/usb_inject.py" inject --kc "$kc" --bind "$K/tools/usb-bind-23G90.json" \
+		--kernel "$K/out/xnu12377-local.bin" -o "$K/out/xnu12377-local-usb.bin"
+	python3 "$K/xnuloader/mkstandalone.py" --no-lz4 --kernel "$K/out/xnu12377-local-usb.bin" \
 		--ramdisk "$K/out/ios26-resume/bbmetal-device/root.apfs" --boot-image "$U/userland/flashboot.apfs" \
 		-o "$K/out/standalone-payload.bin"
-	python3 "$K/tools/reseal-loader-img.py" "$LOADER_IMAGE" "$K/out/standalone-payload.bin" -o "$K/out/boot-ios-candidate.img"
+	python3 "$K/tools/reseal-loader-img.py" "$LOADER_IMAGE" "$K/out/standalone-payload.bin" --header-version 1 -o "$K/out/boot-ios-candidate.img"
 }
 
 android() { bash "$K/tools/android/build.sh"; }
@@ -110,9 +120,14 @@ fi
 missing=
 for f in "$K"/out/ipsw/v57/26/{os,systemos,appos}.dmg "$U/fw-gpu/gen80000_zap.mbn" \
 	"$U"/fw-camera/com.qti.sensormodule.annibale_{sunny_ov20b40_front,aac_ovx8000_wide}_i.bin \
-	"$K/out/fw-wifi/amss20.bin" "$K/out/fw-bt/hmtbtfw20.tlv" "$K/out/fw-iris/vpu35_4v.mbn" "$LOADER_IMAGE"; do
+	"$U"/fw-camera/com.qti.tuned.annibale_{sunny_ov20b40_front,aac_ovx8000_wide}_i.bin \
+	"$K"/out/fw-wifi/{amss20.bin,regdb.bin,bd_p11.elf,phy_ucode20.elf} \
+	"$K"/out/fw-bt/{hmtbtfw20.tlv,hmtbtfw20.ver,hmtnv20.bin} \
+	"$K/out/fw-iris/vpu35_4v.mbn" "$LOADER_IMAGE"; do
 	[ -f "$f" ] || missing="$missing $f"
 done
+[ -f "$K/out/ipsw/v57/26/kernelcache.release.v57.macho" ] || [ -f "$K/out/ipsw/v57/26/kernelcache.macho" ] || \
+	missing="$missing $K/out/ipsw/v57/26/kernelcache.release.v57.macho"
 [ -z "$missing" ] || { echo "build-all.sh: missing inputs (docs/development.md §3, §4):$missing" >&2; exit 1; }
 
 phase ios

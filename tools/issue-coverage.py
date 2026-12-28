@@ -20,20 +20,23 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / "docs/progress/2026-12-24-issue-coverage.md"
+DOC = ROOT / "docs/progress/2026-12-28-issue-coverage.md"
 REPOS = ("hackios-redmi-k90-annibale", "hackios-xnu-kernel", "hackios-xnu-userland")
+# Keep snapshot keys and checkout names stable after the upstream renames.
+UPSTREAM = {name: name + ("-redmi-k90-annibale" if i else "") for i, name in enumerate(REPOS)}
 URL = "https://github.com/iola1999/"
 TESTS = {
     "K": ROOT / REPOS[1] / "tools/tests",
     "U": ROOT / REPOS[2] / "tools/tests",
     "A": ROOT / REPOS[2] / "tools/mesa/tests",
+    "P": ROOT / "tools/tests",
     "T": ROOT / "tools/k90auto/tests",
     "R": ROOT / "tools/release",
 }
 STATE = {"开放": "open", "关闭": "closed"}
 LABELS = {"已接入", "部分", "待定位", "平台限制"}
 ROW = re.compile(r"\[#(\d+)\]\(([^)]+)\)")
-TEST = re.compile(r"(K|U|A|T|R):([a-z0-9-]+)")
+TEST = re.compile(r"(K|U|A|P|T|R):([a-z0-9-]+)")
 
 
 def require(ok, message):
@@ -50,8 +53,8 @@ def metadata(records, repo):
             continue
         n = issue["number"]
         require(type(n) is int and n > 0 and n not in result, f"{repo}: duplicate or invalid number {n}")
-        url = f"{URL}{repo}/issues/{n}"
-        require(issue["html_url"] == url, f"{repo}: wrong repository or URL for #{n}")
+        urls = {f"{URL}{name}/issues/{n}" for name in (repo, UPSTREAM[repo])}
+        require(issue["html_url"] in urls, f"{repo}: wrong repository or URL for #{n}")
         require(issue["state"] in STATE.values(), f"#{n}: unknown state")
         count = issue["comments"]
         require(type(count) is int and count >= 0, f"#{n}: invalid comment count")
@@ -63,7 +66,7 @@ def metadata(records, repo):
 
 
 def live(repo):
-    route = f"repos/iola1999/{repo}/issues?state=all&sort=created&direction=asc&per_page=100"
+    route = f"repos/iola1999/{UPSTREAM[repo]}/issues?state=all&sort=created&direction=asc&per_page=100"
     # Reduce the response in gh so no user-provided text reaches the report.
     query = ".[] | select(has(\"pull_request\") | not) | {number,html_url,state,comments,updated_at} | @json"
     proc = subprocess.run(["gh", "api", "--paginate", route, "--jq", query], check=True,

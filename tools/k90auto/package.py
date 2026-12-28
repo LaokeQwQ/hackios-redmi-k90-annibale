@@ -35,8 +35,7 @@ import subprocess
 import sys
 import zlib
 
-import package_bluetooth
-import package_video
+import package_bluetooth, package_control, package_jetsam, package_touchid, package_video
 import package_root
 import air_inputs
 import package_diagnostics as diagnostics
@@ -163,6 +162,16 @@ POSTER_METAL = os.environ.get("POSTER_METAL", "1") == "1"
 # thread stays off where the input26-service job exists, the one reader /dev/annibale-touch has.
 TOUCH_LAT = os.environ.get("TOUCH_LAT") == "1"
 SB26_EXTRA = os.environ.get("SB26_EXTRA", "").split()
+# MESCAL=1 (default on; MESCAL=0 disables) forwards the weather FairPlay (Mescal) request signature
+# to the local sapd. It injects libannibale-mescal.dylib into the three weather signing processes
+# and starts /private/preboot/bin/sapd (packed in flashboot.apfs, open-source Go + ipatool + Unicorn
+# binary with no Apple assets) at boot with -home /private/var/annibale-sapd/sapd-home so Apple's
+# CoreFP assets are cached on the persistent data volume on first network boot. Authorised by
+# AGENTS.md section 6's weather exception.
+# See docs/plan/2026-12-20-s12-mescal-forwarding-design.md section 11.
+MESCAL = os.environ.get("MESCAL", "1") == "1"
+MESCAL_PROCESSES = ["Weather", "WeatherWidget", "com.apple.weatherkit.authservice"]
+MESCAL_JOB_LINE = "/private/preboot/bin/sapd -home /private/var/annibale-sapd/sapd-home &\n"
 # The per-executable environment is read by inject_app.c or inject_posterboard.c.
 EXT_ENV = diagnostics.extension_environment(os.environ)
 INJECT = (
@@ -172,9 +181,10 @@ INJECT = (
     ("/annibale/lib/libannibale.dylib backboardd\n" if TOUCH_LAT else "") +
     "/annibale/lib/libannibale-sb26.dylib SpringBoard PosterBoard MercuryPosterExtension WidgetRenderer_Default SharingUIService Preferences lsd wifid" + (" " + " ".join(SB26_EXTRA) if SB26_EXTRA else "") + "\n" +
     "/annibale/lib/libannibale-media.dylib cameracaptured mediaserverd deferredmediad\n"
-    # Mirroring creates its compression session inside airplayd. AVAssetWriter checks encoder
-    # availability in the caller and uses mediaplaybackd for its remote writer; ReplayKit runs in replayd.
-    "/annibale/lib/libannibale-vt.dylib videocodecd mediaserverd com.apple.WebKit.GPU video_decode_test video_player_test airplayd mediaplaybackd replayd\n" +
+    # Mirroring creates its compression session inside airplayd. Camera video recording encodes
+    # inside cameracaptured. AVAssetWriter checks encoder availability in the caller and uses
+    # mediaplaybackd for its remote writer; ReplayKit runs in replayd.
+    "/annibale/lib/libannibale-vt.dylib videocodecd mediaserverd cameracaptured Camera com.apple.WebKit.GPU video_decode_test video_player_test airplayd mediaplaybackd replayd\n" +
     "/annibale/lib/libannibale-app.dylib Calculator MobileNotes Reminders MobileCal Preferences MobileSMS systemstatusd Weather weatherd Maps geod MobileSafari com.apple.WebKit.Networking com.apple.WebKit.WebContent nsurlsessiond chronod" +
     (" com.apple.WebKit.GPU" if "com.apple.WebKit.GPU" in EXT_ENV else "") +
     # EXT_ENV is the only reason to put the application library into a game: its constructor
@@ -182,7 +192,8 @@ INJECT = (
     (" Yuanshen" if "Yuanshen" in EXT_ENV else "") + "\n" +
     "".join(f"/annibale/lib/{p.filename} {' '.join(p.processes)}\n" for p in LOG_PROBES) +
     ("/annibale/lib/libannibale-ax.dylib " + " ".join(AX_PROCESSES) + "\n" if AX_PROCESSES else "") +
-    ("/annibale/lib/libannibale-statusbar.dylib " + " ".join(STATUSBAR_PROCESSES) + "\n" if STATUSBAR_PROCESSES else "") + ("/annibale/lib/libannibale-bb.dylib CommCenter\n" if os.environ.get("BB_INJECT", "1") == "1" else ""))
+    ("/annibale/lib/libannibale-statusbar.dylib " + " ".join(STATUSBAR_PROCESSES) + "\n" if STATUSBAR_PROCESSES else "") + ("/annibale/lib/libannibale-bb.dylib CommCenter\n" if os.environ.get("BB_INJECT", "1") == "1" else "") +
+    ("/annibale/lib/libannibale-mescal.dylib " + " ".join(MESCAL_PROCESSES) + "\n" if MESCAL else ""))
 JOBS = "etc/rc.jobs"
 # JOBS_SOURCE=... runs a different touch script than the acceptance one. A diagnostic that has
 # to catch the screen mid-drag needs its own timing, and the acceptance script stays as it is.
@@ -196,6 +207,7 @@ JOBS_SOURCE_GIVEN = "JOBS_SOURCE" in os.environ
 JOB = "LaunchDaemons/com.apple.backboardd.plist"
 CACHE_KEY = "/System/Library/LaunchDaemons/com.apple.backboardd.plist"
 ORIENTD_JOB = "com.annibale.orientd.plist"
+REMOTED_JOB = "com.annibale.remoted.plist"
 # iconservicesagent renders the icons applications ask IconServices for. Without a Metal device it
 # renders them in software, and IconRendering then refuses to serialize every one of them
 # ("TextureIOError.usingSoftwareRenderer", 230 times in the ffma1 round): the General page of
@@ -240,55 +252,17 @@ EXTRA_JOBS = ["com.apple.chronod.plist", "com.apple.PosterBoard.plist",
               "com.apple.replicatord.plist", "com.apple.mobile.installd.plist",
               "com.apple.biomed.plist", "com.apple.ReportCrash.plist", "com.apple.linkd.plist",
               "com.apple.contextstored.plist", "com.apple.dasd.plist",
-              "com.apple.appprotectiond.plist", ORIENTD_JOB]
-# biomed is the only one here Apple ships without RunAtLoad, and that is how it has to stay: it
-# serves com.apple.biome.access.user, and launchd starts it when chronod first opens a Biome stream.
-# Forcing RunAtLoad on it would start a second copy of Apple's scheduling while the desktop is still
-# coming up. EnablePressuredExit is Apple's own and is left as it is: launchd reclaims it when idle
-# and starts it again on the next lookup, which is what a client that keeps asking wants anyway.
-# com.apple.biomesyncd is deliberately not here: it syncs Biome to paired devices over Rapport and
-# Cascade and serves none of the names chronod looks up, so it would answer nothing on this boot.
-# ReportCrash holds a Mach service whose entry carries an ExceptionServer subtype: launchd keeps the
-# receive right for the name and starts the job when something is delivered to it, so the same
-# treatment as biomed (Apple's keys untouched, no RunAtLoad) is also the correct one here. Without
-# the job registered, a corpse notification has no receiver and the host that dies leaves nothing on
-# the memory disk to read.
-# linkd is the largest remaining one: all 1376 raw Code=4099 lines on the biomed round come from
-# chronod, and 88 percent of them are com.apple.linkd.registry. Apple's plist has no RunAtLoad and
-# lists ten Mach services, so it starts when one of them is looked up. Its LaunchEvents watch
-# LaunchServices application registration, which is worth knowing at boot: this boot registers about
-# 259 applications in the first seconds, and each notification can wake linkd. That is Apple's own
-# shape and is left alone; a pid that changes repeatedly in the run is how it would show.
+              "com.apple.appprotectiond.plist",
+              *([package_touchid.JOB] if package_touchid.ENABLED else []), ORIENTD_JOB, package_control.JOB, package_video.JPEGD_JOB, REMOTED_JOB]
+# Keep Apple's on-demand MachService/ExceptionServer triggers without forcing RunAtLoad (biomed,
+# ReportCrash, linkd, contextstored, dasd, appprotectiond, biometrickitd.mesa); com.apple.biomesyncd is omitted.
 ON_DEMAND_JOBS = {"com.apple.biomed.plist", "com.apple.ReportCrash.plist", "com.apple.linkd.plist",
                   "com.apple.contextstored.plist", "com.apple.dasd.plist",
-                  "com.apple.appprotectiond.plist"}
-# contextstored is here for one service: com.apple.coreduetd.context. 9 lines of
-# NSCocoaErrorDomain Code=4099 on kernel-12377-attr26-continuous are that name failing to look
-# up (error 3, no such process) on the key paths /device/dasd/widgetBudget, widgetSystemAdded and
-# widgetOverride; the provider is contextstored, not dasd, which is why registering this one name
-# is what answers them. On demand, as Apple ships it: a lookup starts the job, and the point is
-# that the lookup has a receiver, not that the daemon runs at boot.
-# dasd is here for com.apple.duetactivityscheduler, which widget refreshes ask for the budgets of:
-# 74 lines on kernel-12377-attr26-persona3 look that name up and find nothing. On demand too, and
-# it matters more here than for contextstored: duetactivityscheduler takes over background
-# scheduling once it runs, so forcing RunAtLoad would change when the system runs background work
-# and make the performance and temperature readings of this round incomparable with earlier ones.
-# appprotectiond is here for com.apple.appprotectiond.read, the largest single name in the 4099
-# count (163 on persona3, 172 on continuous): one job provides all eight appprotectiond services,
-# so registering it is what gives that lookup a receiver. It watches extensions and view subjects
-# through extensionmonitor and viewsubjectmonitor, which is the same ground the widget hosts die
-# on, so a round with it needs the death-cause lines from 8776c5d to see a side effect at all.
-# The home screen showed two icons of the sixty-four bundles that carry no SBAppTags hidden, and
-# lsd[29] asked eight times for com.apple.mobile.installd without an answer: LaunchServices takes
-# its application list from installd, and pluginkit takes its extension records from
-# LaunchServices, so the two extension identities chronod asks for cannot resolve either. Both
-# daemons are in the image and neither is in the job cache; installd's own plist runs it as
-# _installd, a user the memory filesystem rebuilt at boot does not have, so it runs as root here.
+                  "com.apple.appprotectiond.plist", package_touchid.JOB, REMOTED_JOB}
+# installd's stock plist specifies _installd, which is absent in the boot skeleton; run as root so
+# LaunchServices and pluginkit can resolve application and widget extension records.
 JOB_USERS = {"com.apple.mobile.installd.plist": "root"}
-# chronod is started late on purpose. Every run so far asked for widget and control extension
-# identities eight and thirty-nine seconds after boot, before pluginkit and LaunchServices had
-# registered the extensions of the 259 applications, and gave up for a day. StartInterval with
-# RunAtLoad off puts its first start at about 120 s, after that registration.
+# Delay chronod's first start until after LaunchServices/pluginkit finish registering extensions.
 LATE_JOBS = {"com.apple.chronod.plist": {"StartInterval": 120}}
 JOBS_DIR = HERE / "jobs"
 # Keep native Mach services available on demand. Missing services can send clients into
@@ -326,6 +300,9 @@ REST_ALLOW = ["com.apple.dmd"] + REST_TRIAL
 REST_DENY = ["com.apple.syncdefaultsd"]
 if not SERVICE_TRIALS["powerlog_trial"]:
     REST_DENY.insert(0, diagnostics.POWER_JOB)
+# THERMALMONITORD=1 (default off, P10 T2b) passes com.apple.thermalmonitord explicitly to mkjobs.py --rest
+# so stock KeepAlive.SuccessfulExit=false, LaunchEvents, and MachServices stay intact while DENY stays unchanged.
+THERMALMONITORD = os.environ.get("THERMALMONITORD", "0") == "1"
 # BB_PATCH_COMM_CENTER stages the mkcommcenter.py copy of the stock CommCenter at lib/CommCenter and points both
 # com.apple.CommCenter jobs at it in add_rest_jobs. Default on (device-verified 2026-12-12); BB_PATCH_COMM_CENTER=0 keeps the stock binary.
 BB_PATCH_COMM_CENTER = os.environ.get("BB_PATCH_COMM_CENTER", "1") == "1"
@@ -361,17 +338,21 @@ DRIVER_INCLUDES = [name for name in package_root.metal_inputs(SRC_ROOT) if name 
 # library is injected into PosterBoard, where only inject_posterboard.c's constructor acts: it logs
 # the errors behind the data store PosterBoard cannot create, which is why the wallpaper is empty.
 SB26_SOURCES = ["userland/src/inject/inject_sb26.c", "userland/src/inject/inject_sb26_layers.c",
-                "userland/src/inject/inject_sb26_rate.c", "userland/src/inject/inject_posterboard.c"]
+                "userland/src/inject/inject_sb26_rate.c", "userland/src/inject/inject_sb26_fod.c", "userland/src/inject/inject_posterboard.c"]
 SB26_FLAGS = ["-Os", "-Wall", "-Wextra", "-Werror", "-framework", "CoreFoundation", "-framework", "Metal",
               "-lMobileGestalt"]
 AX_SOURCES = ["userland/src/inject/ax.m"]
 STATUSBAR_SOURCES = ["userland/src/inject/statusbar26.m"]
 AX_FLAGS = ["-Os", "-Wall", "-Wextra", "-Werror", "-framework", "UIKit", "-framework", "Foundation", "-framework", "CoreGraphics"]
 STATUSBAR_FLAGS = AX_FLAGS
+MESCAL_SOURCES = ["userland/src/inject/inject_mescal.m", "userland/src/inject/mescal_patch.c",
+                  "userland/src/inject/mescal_sapd.c"]
+MESCAL_HEADERS = ["userland/src/inject/mescal_patch.h", "userland/src/inject/mescal_sapd.h"]
+MESCAL_FLAGS = ["-O1", "-Wall", "-Wextra", "-Werror", "-fno-objc-arc", "-framework", "Foundation"]
+SAPD_INPUTS = ["userland/src/sapd/main.go", "userland/src/sapd/build.sh",
+               "userland/src/sapd/sapd.entitlements"]
 USERLAND_SOURCES = ["userland/src/inject/inject.c"]
 USERLAND_FLAGS = ["-O1", "-framework", "CoreFoundation", "-framework", "IOKit"]
-MEDIA_SOURCES = ["userland/src/inject/inject_media.c", "userland/src/services/camera_device.c",
-                 "userland/src/services/camera_isp.c"]
 MEDIA_FLAGS = ["-O2", "-framework", "CoreFoundation", "-framework", "CoreMedia", "-framework", "CoreVideo",
                "-framework", "IOSurface", "-lMobileGestalt"]
 BUNDLE_FLAGS = ["-bundle", *DRIVER_FLAGS]
@@ -410,6 +391,7 @@ assert not missing_drop, f"JOBS_DROP names jobs that are not in EXTRA_JOBS: {sor
 
 sys.path.insert(0, str(TOOLS))
 from package_root import records  # noqa: E402
+from package_apfs import check_change  # noqa: E402
 
 
 def dirty_sources():
@@ -522,10 +504,7 @@ def add_diag(root, cache):
 
 
 def cache_key(name):
-    """The launchd cache key of a job plist from the system image. launchd treats a job as a launch
-    angel only when its path is under /System/Library/LaunchAngels/, and RunningBoard refuses to
-    start an angel that launchd reports as anything else ("Attempted to launch angel found a
-    non-angel job"), so an angel keeps its own directory in the key."""
+    """Keep native angels under LaunchAngels so launchd and RunningBoard classify them as angels."""
     rootfs = WORKSPACE / "ios26/rootfs/System/Library"
     if (rootfs / "LaunchAngels" / name).exists() and not (rootfs / "LaunchDaemons" / name).exists():
         return "/System/Library/LaunchAngels/" + name
@@ -565,7 +544,9 @@ def add_rest_jobs(root, cache):
     if REST_DIR.exists():
         shutil.rmtree(REST_DIR)
     subprocess.run([sys.executable, str(WORKSPACE / "userland/mkjobs.py"), "--rest",
-                    str(WORKSPACE / "ios26/rootfs"), str(REST_DIR)], check=True, stdout=subprocess.DEVNULL,
+                    str(WORKSPACE / "ios26/rootfs"), str(REST_DIR),
+                    *(["com.apple.thermalmonitord"] if THERMALMONITORD else [])],
+                   check=True, stdout=subprocess.DEVNULL,
                    env=dict(os.environ, ALLOW=" ".join(REST_ALLOW)))
     jobs = cache["LaunchDaemons"]
     labels = {job["Label"] for job in jobs.values()}
@@ -639,7 +620,7 @@ def add_extra_jobs(root):
         # that cannot run in this boot is seen dead once in the log rather than restarted for the
         # length of the run. The jobs in LATE_JOBS are the exception: their first start is put off
         # by StartInterval instead, so it lands after pluginkit has registered the extensions.
-        if name not in ON_DEMAND_JOBS and name != ORIENTD_JOB:
+        if name not in ON_DEMAND_JOBS and name not in (ORIENTD_JOB, package_control.JOB):
             job["RunAtLoad"] = True
             job["KeepAlive"] = False
         user = JOB_USERS.get(name)
@@ -652,7 +633,7 @@ def add_extra_jobs(root):
             job.update(late)
         blob = plistlib.dumps(job, fmt=plistlib.FMT_BINARY)
         (root / "LaunchDaemons" / name).write_bytes(blob)
-        cache["LaunchDaemons"]["/System/Library/LaunchDaemons/" + name] = job
+        cache["LaunchDaemons"][cache_key(name)] = job
     cache_path.write_bytes(plistlib.dumps(cache, fmt=plistlib.FMT_BINARY))
     return cache
 
@@ -695,13 +676,16 @@ def main():
     userland = OUT / "libannibale.dylib"
     media = OUT / "libannibale-media.dylib"
     vt = OUT / "libannibale-vt.dylib"
+    h264h7 = OUT / "H264H7.videoencoder"
     vdec_test = OUT / "video_decode_test"
     vplay_test = OUT / "video_player_test"
     vcomb_test = OUT / "video_combined_test"
     reflection_test = OUT / "metal_reflection_test"
     app = OUT / "libannibale-app.dylib"
     input26 = OUT / "input26-obj/input26-service"
-    annsh, orientd = input26.with_name("annsh"), input26.with_name("orientd")
+    annsh, orientd, settingsd, jpegd, remoted = (input26.with_name("annsh"), input26.with_name("orientd"),
+                                        input26.with_name("annibale-settingsd"), input26.with_name(package_video.JPEGD_TARGET), input26.with_name("annibale-remoted"))
+    package_video.assert_jpeg_header_parity(SRC_ROOT, USERLAND_DIR if USERLAND_DIR.is_dir() else SRC_ROOT)
     assert air.is_file(), (f"{air} is missing; tools/k90auto/build-air.py writes it and signs it, "
                            "and ninja alone does not")
     if not AIR_RECORD.is_file():
@@ -728,20 +712,22 @@ def main():
                 "driver_bundle": build(DRIVER_SOURCES, "", BUNDLE_FLAGS, driver_bundle, dynamic=False),
                 "sb26": build(SB26_SOURCES, "/annibale/lib/libannibale-sb26.dylib", SB26_FLAGS, sb26),
                 "userland": build(USERLAND_SOURCES, "/annibale/lib/libannibale.dylib", USERLAND_FLAGS, userland),
-                "media": build(MEDIA_SOURCES, "/annibale/lib/libannibale-media.dylib", MEDIA_FLAGS, media),
+                "media": build(package_video.MEDIA_SOURCES, "/annibale/lib/libannibale-media.dylib", MEDIA_FLAGS, media),
                 "vt": package_video.build_vt(build, sha, vt),
+                "h264h7": package_video.build_h264h7(build, sha, h264h7),
                 "video_decode_test": build(VDEC_TEST_SOURCES, "", VDEC_TEST_FLAGS, vdec_test, dynamic=False),
                 "video_player_test": build(VPLAY_TEST_SOURCES, "", VPLAY_TEST_FLAGS, vplay_test, dynamic=False),
                 "video_combined_test": build(VCOMB_TEST_SOURCES, "", VCOMB_TEST_FLAGS, vcomb_test, dynamic=False),
                 "metal_reflection_test": build(REFLECTION_TEST_SOURCES, "", REFLECTION_TEST_FLAGS, reflection_test, dynamic=False),
                 "app": build(APP_SOURCES, "/annibale/lib/libannibale-app.dylib", APP_FLAGS, app)}
     encode_test = input26.with_name("video_encode_test")
-    for target, binary in (("input26", input26), ("annsh", annsh), ("orientd", orientd), ("video_encode_test", encode_test)):
+    for target, binary in (("input26", input26), ("annsh", annsh), ("orientd", orientd), ("settingsd", settingsd), ("jpegd", jpegd), ("remoted", remoted), ("video_encode_test", encode_test)):
         commands[target] = [sys.executable, str(SRC_ROOT / "userland/compile_targets.py"),
                             "--obj-dir", str(binary.parent), "--target", binary.name]
         with (OUT / f"{target}.build.log").open("w") as log:
             subprocess.run(commands[target], stdout=log, stderr=log, check=True, cwd=SRC_ROOT)
         binary.chmod(0o755)
+    control_ipa, commands["annibale_control"] = package_control.build_control_ipa(SRC_ROOT, input26.parent, OUT)
     for probe_config in LOG_PROBES:
         commands[probe_config.name] = build([probe_config.source], "/annibale/lib/" + probe_config.filename,
                                             probe_config.flags, OUT / probe_config.filename)
@@ -751,6 +737,10 @@ def main():
     bluetool = OUT / "bluetool"
     if BLUETOOTH:
         commands["bluetool"] = build(BLUETOOL_SOURCES, "", BLUETOOL_FLAGS, bluetool, dynamic=False)
+    bkdm1, fptool = OUT / "libBKDM1.dylib", OUT / "fptool"
+    if package_touchid.ENABLED:
+        bkdm1, fptool, fp_cmds = package_touchid.build_all(build, sha, SRC_ROOT, OUT)
+        commands.update(fp_cmds)
     ax = OUT / "libannibale-ax.dylib"
     if AX_PROCESSES:
         commands["ax"] = build(AX_SOURCES, "/annibale/lib/libannibale-ax.dylib", AX_FLAGS, ax)
@@ -758,6 +748,18 @@ def main():
     if STATUSBAR_PROCESSES:
         commands["statusbar"] = build(STATUSBAR_SOURCES, "/annibale/lib/libannibale-statusbar.dylib",
                                       STATUSBAR_FLAGS, statusbar)
+    mescal = OUT / "libannibale-mescal.dylib"
+    sapd_sha = None
+    if MESCAL:
+        commands["mescal"] = build(MESCAL_SOURCES, "/annibale/lib/libannibale-mescal.dylib",
+                                   MESCAL_FLAGS, mescal)
+        flashboot = SRC_ROOT / "userland/flashboot.apfs"
+        assert flashboot.is_file(), f"{flashboot} is missing; build with FLASHBOOT=1 FLASHBOOT_ONLY=1 CRYPTEXES=flash"
+        fb_meta, fb_bodies = records(flashboot)
+        assert "/bin/sapd" in fb_meta, (
+            f"{flashboot} has no /bin/sapd; rebuild it with FLASHBOOT=1 FLASHBOOT_ONLY=1 CRYPTEXES=flash bash build.sh")
+        assert str(Path.home()).encode() not in fb_bodies["/bin/sapd"], "flashboot /bin/sapd carries host home directory path"
+        sapd_sha = fb_meta["/bin/sapd"]["sha256"]
     probe = OUT / "lsprobe"
     if PROBE:
         commands["probe"] = build(PROBE_SOURCES, "", PROBE_FLAGS, probe, dynamic=False)
@@ -766,25 +768,25 @@ def main():
                             *(p.source for p in LOG_PROBES), *(h for p in LOG_PROBES for h in p.includes),
                             *(AX_SOURCES if AX_PROCESSES else []),
                             *(STATUSBAR_SOURCES if STATUSBAR_PROCESSES else []),
+                            *(MESCAL_SOURCES + MESCAL_HEADERS + SAPD_INPUTS if MESCAL else []),
                             *(package_root.AUDIO_INPUTS if AUDIO else []),
                             *(BLUETOOL_SOURCES if BLUETOOTH else []), *(["userland/mkcommcenter.py"] if BB_PATCH_COMM_CENTER else []),
+                            *(package_touchid.BKDM1_SOURCES + package_touchid.FPTOOL_SOURCES + package_touchid.HEADERS if package_touchid.ENABLED else []),
                             "userland/src/inject/inject_sb26_airdrop.inc",
                             "userland/src/inject/inject_sb26_loc.inc", "userland/src/inject/inject_sb26_layers_extra.inc",
                             "userland/src/inject/sb_metal_registration_sequence.inc",
                             "userland/src/inject/sb_metal_compression_policy.inc",
-                            "userland/src/inject/inject_media.c",
-                            "userland/src/services/camera_device.c",
-                            "userland/src/services/camera_device_native.inc",
-                            "userland/src/services/camera_device_stream.inc", "userland/src/services/camera_pdaf.inc",
-                            "userland/src/services/camera_isp.c",
-                            "userland/compile_targets.py", "userland/src/apps/annsh.c", "userland/src/apps/orientd.c", "userland/com.annibale.orientd.plist", "userland/src/tests/video_encode_test.m",
+                            *package_video.MEDIA_INPUTS,
+                            "userland/compile_targets.py", "userland/src/apps/annsh.c", *package_root.SERVICE_SOURCES,
+                            *package_control.SOURCES, *package_video.JPEGD_INPUTS, "userland/src/tests/video_encode_test.m",
                             *package_root.INPUT_SOURCES,
                             "userland/src/inject/inject_app.c",
                             "userland/src/inject/inject_app_network.inc",
                             "userland/src/tests/torch_test.c",
                             "userland/src/tests/sound_test.c",
                             "userland/src/tests/record_test.c",
-                            *package_video.SOURCES, *package_video.HEADERS, "userland/src/inject/vcphevc_register.inc", *VDEC_TEST_SOURCES,
+                            *package_video.CODEC_INPUTS, package_video.JPEG_KERNEL_HEADER, *([] if package_video.ARCHIVE else [package_video.IRIS_HEADER]),
+                            *VDEC_TEST_SOURCES,
                             *VPLAY_TEST_SOURCES, *VCOMB_TEST_SOURCES,
                             *REFLECTION_TEST_SOURCES, "tools/mesa/air/air_metal.c", "tools/mesa/air/air_to_nir.c",
                             "tools/mesa/air/air_metal_yuv.h", "tools/mesa/air/air_metal_yuv.inc",
@@ -794,7 +796,7 @@ def main():
     # 2026-10-28 the two lsprobe lines sat behind 500 s of drags and never ran, while the same lines at
     # the top of the file run from the first second of the round.
     jobs_source_bytes = JOBS_SOURCE.read_bytes()
-    jobs = (PROBE_LINE.encode() if PROBE else b"") + jobs_source_bytes
+    jobs = (MESCAL_JOB_LINE.encode() if MESCAL else b"") + (PROBE_LINE.encode() if PROBE else b"") + jobs_source_bytes
 
     # The untouched base as an image, built the way root.apfs is below: what the comparison at the
     # end measures against.
@@ -870,11 +872,16 @@ def main():
         shutil.copy2(ax, dest / "lib/libannibale-ax.dylib")
     if STATUSBAR_PROCESSES:
         shutil.copy2(statusbar, dest / "lib/libannibale-statusbar.dylib")
+    if MESCAL:
+        shutil.copy2(mescal, dest / "lib/libannibale-mescal.dylib")
     if AUDIO:
         shutil.copy2(audio, dest / AUDIO_PLUGIN.lstrip("/"))
     if BLUETOOTH:
         shutil.copy2(bluetool, dest / "bin/bluetool")
         package_bluetooth.patch_bluetoothd(WORKSPACE / "ios26/rootfs/usr/sbin/bluetoothd", dest / "bin/bluetoothd")
+    if package_touchid.ENABLED:
+        shutil.copy2(bkdm1, dest / "lib/libBKDM1.dylib")
+        shutil.copy2(fptool, dest / "bin/fptool")
     if BB_PATCH_COMM_CENTER:
         with (OUT / "mkcommcenter.log").open("w") as log:
             subprocess.run([sys.executable, str(SRC_ROOT / "userland/mkcommcenter.py"), str(COMM_CENTER_SOURCE), str(OUT / "CommCenter.bbpatched")], stdout=log, stderr=log, check=True, cwd=SRC_ROOT)
@@ -882,12 +889,18 @@ def main():
     shutil.copy2(userland, dest / "lib/libannibale.dylib")
     shutil.copy2(media, dest / "lib/libannibale-media.dylib")
     shutil.copy2(vt, dest / "lib/libannibale-vt.dylib")
+    package_video.stage_h264h7(h264h7, dest)
+    package_control.stage_control_ipa(control_ipa, dest)
     for src, rel in ((vdec_test, "bin/video_decode_test"), (vplay_test, "bin/video_player_test"), (vcomb_test, "bin/video_combined_test")):
         shutil.copy2(src, dest / rel)
-    if (SRC_ROOT / "out/av-test-4s.mp4").is_file(): shutil.copy2(SRC_ROOT / "out/av-test-4s.mp4", dest / "share/av-test-4s.mp4")
+    test_media = os.environ.get("AV_TEST") == "1"
+    if test_media:
+        shutil.copy2(SRC_ROOT / "out/av-test-4s.mp4", dest / "share/av-test-4s.mp4")
+    elif (dest / "share/av-test-4s.mp4").exists():
+        raise SystemExit("rebuild userland/root without AV_TEST=1 to remove the test movie")
     shutil.copy2(reflection_test, dest / "bin/metal_reflection_test")
     shutil.copy2(app, dest / "lib/libannibale-app.dylib")
-    for binary in (input26, annsh, orientd, encode_test):
+    for binary in (input26, annsh, orientd, settingsd, jpegd, remoted, encode_test):
         shutil.copy2(binary, dest / "bin" / binary.name)
     assert sha(dest / "lib/libannibale.dylib") == sha(userland), \
         "libannibale.dylib in the image is not the one this pack built"
@@ -956,9 +969,8 @@ def main():
     if MSAA:
         add_msaa(dest)
     cache = add_extra_jobs(dest)
-    rest_added = []
-    if REST:
-        cache, rest_added = add_rest_jobs(dest, cache)
+    cache, rest_added = add_rest_jobs(dest, cache) if REST else (cache, [])
+    jetsam_staged = package_jetsam.stage_jetsam_properties(WORKSPACE / "ios26/rootfs", dest / "LaunchDaemons")
     if ANNIBALE_DIAG:
         cache = add_diag(dest, cache)
         # add_diag rewrote this job too; the assertion further down compares the packed plist with
@@ -980,19 +992,24 @@ def main():
                        stdout=log, stderr=log, check=True, cwd=WORKSPACE)
 
     after, bodies = records(OUT / "root.apfs")
-    # Check the finished image, which is what the device will load.
     package_root.check_access({name: item["mode"] for name, item in after.items()})
-    for name, product in (("/lib/libannibale.dylib", userland), ("/lib/libannibale-vt.dylib", vt),
-                          ("/bin/video_encode_test", encode_test),
-                          ("/lib/libannibalemetal.dylib", driver),
-                          ("/bin/input26-service", input26), ("/bin/annsh", annsh), ("/bin/orientd", orientd),
-                          ("/lib/libannibale-app.dylib", app)):
+    # Verify bytes from the finished image, including the control app's package importer.
+    for name, product in (("/lib/libannibale.dylib", userland), ("/lib/libannibale-vt.dylib", vt), (package_video.H264H7_PATH, h264h7),
+                          ("/bin/video_encode_test", encode_test), ("/lib/libannibalemetal.dylib", driver),
+                          ("/bin/input26-service", input26), ("/bin/annsh", annsh), ("/bin/orientd", orientd), ("/bin/annibale-settingsd", settingsd), ("/bin/annibale-jpegd", jpegd), ("/bin/annibale-remoted", remoted), (package_control.IPA_PATH, control_ipa),
+                          (package_control.IMPORTER_PATH, OUT / package_control.IMPORTER),
+                          (package_control.TWEAKS_PATH, OUT / package_control.TWEAKS_TARGET),
+                          ("/lib/libannibale-app.dylib", app), ("/lib/libannibale-media.dylib", media),
+                          *([("/lib/libBKDM1.dylib", bkdm1), ("/bin/fptool", fptool)] if package_touchid.ENABLED else ()),
+                          *([("/lib/libannibale-mescal.dylib", mescal)] if MESCAL else ())):
         assert after[name]["sha256"] == sha(product), \
             f"{name} in root.apfs is not what this pack built"
     added = (added_job_paths(before)
-             | ({"/bin/input26-service", "/bin/annsh", "/bin/orientd", "/bin/video_encode_test"} - set(before)) | ({"/bin/lsprobe"} if PROBE and "/bin/lsprobe" not in before else set())
+             | ({"/bin/input26-service", "/bin/annsh", "/bin/orientd", "/bin/annibale-settingsd", "/bin/annibale-jpegd", "/bin/annibale-remoted", "/bin/video_encode_test"} - set(before)) | ({"/bin/lsprobe"} if PROBE and "/bin/lsprobe" not in before else set())
+             | (package_control.IPA_PATHS - set(before))
              | ({"/bin/bluetool", "/bin/bluetoothd"} - set(before) if BLUETOOTH else set()) | ({"/lib/CommCenter"} - set(before) if BB_PATCH_COMM_CENTER else set())
-             | (({"/bin/video_decode_test", "/bin/video_player_test", "/bin/video_combined_test", "/bin/metal_reflection_test"} | ({"/share/av-test-4s.mp4"} if (SRC_ROOT / "out/av-test-4s.mp4").is_file() else set())) - set(before))
+             | ({"/lib/libBKDM1.dylib", "/bin/fptool"} - set(before) if package_touchid.ENABLED else set())
+             | (({"/bin/video_decode_test", "/bin/video_player_test", "/bin/video_combined_test", "/bin/metal_reflection_test"} | ({"/share/av-test-4s.mp4"} if test_media else set())) - set(before))
              | ({"/fw"} - set(before) if (WIFI_FW or BT_FW or IRIS_FW) else set())
              | ({"/fw/" + name for name in [*WIFI_FW_FILES, WIFI_CONTROL]} - set(before) if WIFI_FW else set())
              | ({"/fw/" + name for name in BT_FW_FILES} - set(before))
@@ -1000,8 +1017,9 @@ def main():
              | {"/bin/" + program.name for program in EXTRA_PROGRAMS if "/bin/" + program.name not in before}
              | ({"/lib/" + p.filename for p in LOG_PROBES} - set(before))
              | ({"/lib/libannibale-ax.dylib"} if AX_PROCESSES else set()) | ({"/lib/libannibale-statusbar.dylib"} if STATUSBAR_PROCESSES else set())
-             | ({"/lib/libannibale-vt.dylib"} - set(before))
-             | {"/LaunchDaemons/" + name for name in rest_added}
+             | ({"/lib/libannibale-mescal.dylib"} if MESCAL else set())
+             | ({"/lib/libannibale-vt.dylib"} | package_video.H264H7_PATHS) - set(before)
+             | {"/LaunchDaemons/" + name for name in rest_added} | ({"/LaunchDaemons/" + name for name in jetsam_staged} - set(before))
              | ({"/etc/env"} | {"/etc/env/" + name for name in EXT_ENV} if EXT_ENV else set())
              # build.sh stages the AIR library only when build-air.py had already written it
              | ({"/lib/libannibaleair.dylib"} - set(before)))
@@ -1015,13 +1033,15 @@ def main():
     expected = {"/lib/libannibale-sbmetal-experiment.dylib", "/lib/libannibalemetal.dylib",
                 "/lib/AnnibaleMetal.bundle/AnnibaleMetal",
                 "/lib/libannibaleair.dylib", "/lib/libannibale.dylib", "/lib/libannibale-sb26.dylib",
-                "/lib/libannibale-media.dylib", "/lib/libannibale-vt.dylib", "/lib/libannibale-app.dylib",
-                "/bin/input26-service", "/bin/annsh", "/bin/orientd", "/bin/video_encode_test", "/bin/video_decode_test", "/bin/video_player_test", "/bin/video_combined_test",
-                "/bin/metal_reflection_test", *(["/share", "/share/av-test-4s.mp4"] if (SRC_ROOT / "out/av-test-4s.mp4").is_file() else []),
+                "/lib/libannibale-media.dylib", "/lib/libannibale-vt.dylib", *package_video.H264H7_PATHS, "/lib/libannibale-app.dylib",
+                "/bin/input26-service", "/bin/annsh", "/bin/orientd", "/bin/annibale-settingsd", "/bin/annibale-jpegd", "/bin/annibale-remoted", "/bin/video_encode_test", "/bin/video_decode_test", "/bin/video_player_test", "/bin/video_combined_test",
+                "/bin/metal_reflection_test", *package_control.IPA_PATHS, *(["/share/av-test-4s.mp4"] if test_media else []),
                 *("/lib/" + p.filename for p in LOG_PROBES),
                 *(["/lib", "/lib/libannibale-ax.dylib"] if AX_PROCESSES else []), *(["/lib", "/lib/libannibale-statusbar.dylib"] if STATUSBAR_PROCESSES else []),
+                *(["/lib", "/lib/libannibale-mescal.dylib"] if MESCAL else []),
                 *([AUDIO_PLUGIN] if AUDIO else []),
                 *(["/bin/bluetool", "/bin/bluetoothd"] if BLUETOOTH else []), *(["/lib/CommCenter"] if BB_PATCH_COMM_CENTER else []),
+                *(["/lib", "/lib/libBKDM1.dylib", "/bin", "/bin/fptool"] if package_touchid.ENABLED else []),
                 "/etc/inject.conf",
                 "/etc/rc.jobs", "/" + JOB, *(["/" + ICON_JOB] if ICON_METAL else []),
                 "/xpc/launchd.plist", *["/bin/" + program.name for program in EXTRA_PROGRAMS],
@@ -1039,7 +1059,7 @@ def main():
                 *(["/fw", "/fw/" + IRIS_FW_FILE] if IRIS_FW else []),
                 # the two jobs below change this directory's own times as well
                 "/LaunchDaemons", *["/LaunchDaemons/" + name for name in EXTRA_JOBS if name not in JOBS_DROP],
-                *["/LaunchDaemons/" + name for name in rest_added],
+                *["/LaunchDaemons/" + name for name in rest_added], *["/LaunchDaemons/" + name for name in jetsam_staged],
                 # the diagnostic switch rewrites the two jobs whose processes load the driver
                 *(["/LaunchDaemons/" + name for name in MSAA_JOBS] if ANNIBALE_DIAG else []),
                 *{"/LaunchDaemons/" + name for name, _, _ in JOB_ENV},
@@ -1049,13 +1069,14 @@ def main():
                 *(["/etc/var.skel"] if appended else [])}
     # A file this pack installs can equal the base's copy (build.sh builds the shim and sb26 with the
     # same command), so the set is an upper bound; the checks below read back what has to be there.
-    package_root.check_changes(changes, expected)
+    package_root.check_changes(changes, expected, before=before, after=after, check_change=check_change)
 
     assert bodies["/etc/inject.conf"].decode() == INJECT
     assert bodies["/etc/rc.jobs"] == jobs
     assert plistlib.loads(bodies["/" + JOB]) == job
     cache = plistlib.loads(bodies["/xpc/launchd.plist"])
     diagnostics.verify_service_trials(SERVICE_TRIALS, cache, bodies.__getitem__)
+    package_jetsam.verify_jetsam_properties_staged(after, cache, jetsam_staged)
     assert cache["LaunchDaemons"][CACHE_KEY] == job, "the launchd cache and the job plist disagree"
     assert job["EnvironmentVariables"]["ANNIBALE_SB_METAL"] == "1"
     if ICON_METAL:
@@ -1067,15 +1088,16 @@ def main():
             continue
         extra = plistlib.loads(bodies["/LaunchDaemons/" + name])
         if name in ON_DEMAND_JOBS:
-            assert "RunAtLoad" not in extra and extra["EnablePressuredExit"] is True, name
-            assert extra["MachServices"], name
+            assert "RunAtLoad" not in extra and extra.get("EnablePressuredExit", False) is (name not in (package_touchid.JOB, REMOTED_JOB)), name
+            assert extra.get("MachServices") or extra.get("Sockets"), name
+            assert cache["LaunchDaemons"][cache_key(name)] == extra, name
             continue
-        assert extra["KeepAlive"] is (name == ORIENTD_JOB), name
+        assert extra["KeepAlive"] is (name in (ORIENTD_JOB, package_control.JOB)), name
         if name in LATE_JOBS:
             assert extra["RunAtLoad"] is False and extra["StartInterval"] == 120, name
         else:
             assert extra["RunAtLoad"] is True, name
-        assert cache["LaunchDaemons"]["/System/Library/LaunchDaemons/" + name] == extra, name
+        assert cache["LaunchDaemons"][cache_key(name)] == extra, name
     for name, path in [("/lib/libannibale-sbmetal-experiment.dylib", shim),
                        ("/lib/libannibalemetal.dylib", driver),
                        ("/lib/libannibaleair.dylib", air),
@@ -1109,6 +1131,8 @@ def main():
         "package_root_sha256": sha(package_root.__file__),
         "package_diagnostics_sha256": sha(diagnostics.__file__),
         "service_trials": SERVICE_TRIALS,
+        "package_control_sha256": sha(package_control.__file__),
+        "package_jetsam_sha256": sha(package_jetsam.__file__),
         "jobs_source": {"path": str(JOBS_SOURCE.relative_to(WORKSPACE))
                         if JOBS_SOURCE.is_relative_to(WORKSPACE) else str(JOBS_SOURCE),
                         "sha256": sha(JOBS_SOURCE),
@@ -1118,15 +1142,21 @@ def main():
         "inject_conf": INJECT.strip(),
         "package_script_sha256": sha(Path(__file__).resolve()),
         "app_dylib_sha256": after["/lib/libannibale-app.dylib"]["sha256"],
+        "media_dylib_sha256": after["/lib/libannibale-media.dylib"]["sha256"],
+        "vt_dylib_sha256": after["/lib/libannibale-vt.dylib"]["sha256"],
+        "h264h7_sha256": after[package_video.H264H7_PATH]["sha256"],
         "input26_sha256": after["/bin/input26-service"]["sha256"],
-        "annsh_sha256": after["/bin/annsh"]["sha256"], "orientd_sha256": after["/bin/orientd"]["sha256"],
+        "bootstrap_sha256": after[package_control.IMPORTER_PATH]["sha256"],
+        "tweaks_dylib_sha256": after[package_control.TWEAKS_PATH]["sha256"],
+        "annsh_sha256": after["/bin/annsh"]["sha256"], "orientd_sha256": after["/bin/orientd"]["sha256"], "settingsd_sha256": after["/bin/annibale-settingsd"]["sha256"], "jpegd_sha256": after["/bin/annibale-jpegd"]["sha256"], "remoted_sha256": after["/bin/annibale-remoted"]["sha256"], "control_ipa_sha256": sha(control_ipa),
         "inject_conf_sha256": after["/etc/inject.conf"]["sha256"],
         "jobs_sha256": hashlib.sha256(jobs).hexdigest(), "probe": PROBE,
         "skeleton_appended": appended, "jobs_dropped": sorted(JOBS_DROP), "job_env": [f"{n}:{k}={v}" for n, k, v in JOB_ENV],
         "ext_env": [f"{n}:{s}" for n, settings in EXT_ENV.items() for s in settings],
         "jobs_effective": jobs_effective, "jobs_effective_count": len(jobs_effective),
-        "rest": REST, "rest_added_count": len(rest_added), "rest_allow": REST_ALLOW, "rest_deny": REST_DENY,
-        "annibale_diag": ANNIBALE_DIAG, **({"bb_patch_comm_center": True} if BB_PATCH_COMM_CENTER else {}), **({"bb_inject": True} if os.environ.get("BB_INJECT", "1") == "1" else {}),
+        "rest": REST, "rest_added_count": len(rest_added), "rest_allow": REST_ALLOW, "rest_deny": REST_DENY, "jetsam_properties": jetsam_staged,
+        **({"thermalmonitord": True} if THERMALMONITORD else {}),
+        "annibale_diag": ANNIBALE_DIAG, **({"bb_patch_comm_center": True} if BB_PATCH_COMM_CENTER else {}), **({"bb_inject": True} if os.environ.get("BB_INJECT", "1") == "1" else {}), **({"mescal": True, "mescal_dylib_sha256": after["/lib/libannibale-mescal.dylib"]["sha256"], "sapd_sha256": sapd_sha} if MESCAL else {}),
         "wifi_fw": {name: sha(WIFI_FW_DIR / name) for name in WIFI_FW_FILES}
                    if WIFI_FW else None,
         "bt_fw": {name: sha(BT_FW_DIR / name) for name in BT_FW_FILES} if BT_FW else None,

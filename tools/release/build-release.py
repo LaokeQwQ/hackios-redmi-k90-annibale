@@ -13,8 +13,8 @@ release keeps (out/handoff-loader-vN.img, or a boot image made from one); --expe
 image made from the same inputs, for a byte-for-byte comparison.
 
 The root tree is split into what this project wrote (the release's root/) and recipes for the rest
-(local-files.plist, see localfiles.py): files identical to an iOS file, launchd jobs and the launchd
-cache made from iOS's, the /private/var template, and the phone's firmware. Before anything is
+(local-files.plist, see localfiles.py): files identical to an iOS file, iOS programs with changed
+instructions, launchd jobs and the launchd cache made from iOS's, the /private/var template, and the phone's firmware. Before anything is
 written, the split is checked by making every recipe again from the local extraction and packing
 the root image, which has to come out as the root.apfs package.py made.
 
@@ -29,10 +29,12 @@ import plistlib
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -46,6 +48,8 @@ import kernel_provenance  # noqa: E402
 import package_root  # noqa: E402
 import air_inputs  # noqa: E402
 import localfiles  # noqa: E402
+import package_control  # noqa: E402
+import package_video  # noqa: E402
 from localfiles import file_sha256 as digest  # noqa: E402
 
 PACKED = K / "out/ios26-resume/bbmetal-device"
@@ -57,7 +61,15 @@ IPSW_SOURCE = {"url": "https://updates.cdn-apple.com/2026SummerFCS/c2f9fa07-0acc
                       "iPhone18,3_26.6.2_23G90_Restore.ipsw",
                "zip_bytes": 11481186987,
                "members": {"os": "094-96558-090.dmg.aea", "systemos": "094-95851-092.dmg.aea",
-                           "appos": "094-96441-094.dmg"}}
+                           "appos": "094-96441-094.dmg", "kernelcache": "kernelcache.release.v57"}}
+USB_BIND = "hackios-xnu-kernel/tools/usb-bind-23G90.json"
+USB_STAMP_MAGIC = b"ANNBUSB1"
+USB_RESERVED_SECTIONS = {
+    ("__TEXT", "__usb_ro"),
+    ("__TEXT_EXEC", "__usb_text"),
+    ("__DATA_CONST", "__usb_const"),
+    ("__DATA", "__usb_data"),
+}
 # the phone's own firmware: which of assemble.py's sources each file comes from
 VENDOR_FIRMWARE = {"gen80000_zap.mbn": "zap", "vpu35_4v.mbn": "iris",
                    "amss20.bin": "modem", "regdb.bin": "modem", "bd_p11.elf": "modem", "phy_ucode20.elf": "modem",
@@ -77,9 +89,10 @@ CAMERA_TUNINGS = {"camera-ov20b40.isp": ("com.qti.tuned.annibale_sunny_ov20b40_f
 # directories of the root image holding iOS property lists with the project's edits, other than the
 # jobs: root directory -> the iOS directory (userland/mkcameraresources.py)
 PLIST_SOURCES = {"lib/CMCaptureResources/V57/": "os:System/Library/PrivateFrameworks/CMCapture.framework/V57/"}
-# patched Apple binaries recreated locally from the user's IPSW rather than shipped in the release
-COMM_CENTER_ROOT = "lib/CommCenter"
-COMM_CENTER_REF = "os:System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
+# patched Apple programs, made again from the user's IPSW: root file -> (recipe kind, iOS file)
+PATCHED_BINARIES = {
+    "lib/CommCenter": ("commcenter", "os:System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"),
+    "bin/bluetoothd": ("bluetoothd", "os:usr/sbin/bluetoothd")}
 # fw/ files a release may carry: the GPU firmware of firmware-gen8/ (Qualcomm's redistribution
 # licence beside it) and package.py's own InterfaceNamer preference
 RELEASE_FIRMWARE = {"gen80000_aqe.fw", "gen80000_gmu.bin", "gen80000_sqe.fw", "LICENSE.qcom.txt", "NOTICE.qcom.txt",
@@ -94,13 +107,15 @@ BUNDLED_TOOLS = ["tools/release/assemble.py", "tools/release/localfiles.py", "to
                  "hackios-xnu-kernel/xnu/files/pexpert/gen/annibale_boot_defaults.h",
                  "hackios-xnu-kernel/xnuloader/wifi_mac.py",
                  "hackios-xnu-kernel/xnuloader/loader-phone.efi",
+                 "hackios-xnu-kernel/tools/loader_image.py",
                  "hackios-xnu-kernel/tools/reseal-loader-img.py", "hackios-xnu-kernel/prebuilt/uefi/mkbootimg.py",
                  "hackios-xnu-kernel/tools/mk-fw-wifi.py", "hackios-xnu-kernel/tools/mk-fw-bt.py",
                  "hackios-xnu-kernel/tools/camsensor.py", "hackios-xnu-kernel/tools/camsensor_profile.py",
                  "hackios-xnu-kernel/tools/camsensor_v5.py", "hackios-xnu-kernel/tools/camtuning.py",
                  "hackios-xnu-kernel/tools/userdata-dual-carve.py",
+                 "hackios-xnu-kernel/tools/usb_inject.py", "hackios-xnu-kernel/tools/usb_macho.py", USB_BIND,
                  "hackios-xnu-userland/tools/apfs/mkapfs.py", "hackios-xnu-userland/ios26/full-system.py",
-                 "hackios-xnu-userland/userland/mkcommcenter.py",
+                 *(script for script, _ in localfiles.PATCHERS.values()),
                  "hackios-xnu-kernel/prebuilt/avb/avbtool.py",
                  "hackios-xnu-userland/tools/apfs/annfs-to-apfs.py", "hackios-xnu-userland/tools/apfs/build-apfsck.sh",
                  "hackios-xnu-userland/tools/apfs/apfsprogs-host.patch"]
@@ -109,7 +124,9 @@ LICENSES = {"hackios-redmi-k90-annibale.LICENSE": REPO / "LICENSE",
             "hackios-xnu-userland.LICENSE": REPO / "hackios-xnu-userland/LICENSE",
             "TrollStore.LICENSE": REPO / "TrollStore/LICENSE",
             "qualcomm-gpu-firmware.LICENSE.txt": REPO / "hackios-xnu-userland/firmware-gen8/LICENSE.qcom.txt",
-            "qualcomm-gpu-firmware.NOTICE.txt": REPO / "hackios-xnu-userland/firmware-gen8/NOTICE.qcom.txt"}
+            "qualcomm-gpu-firmware.NOTICE.txt": REPO / "hackios-xnu-userland/firmware-gen8/NOTICE.qcom.txt",
+            "sapd-unicorn.GPL-2.0.txt": REPO / "hackios-xnu-userland/userland/src/sapd/LICENSE.unicorn.GPL-2.0.txt",
+            "sapd-ipatool.LICENSE.txt": REPO / "hackios-xnu-userland/userland/src/sapd/LICENSE.ipatool.txt"}
 # Provenance and license summary written into LICENSES/THIRD_PARTY_PROVENANCE.json for release review (ENG-19).
 THIRD_PARTY_PROVENANCE = {
     "hackios-xnu-kernel/prebuilt/uefi/mkbootimg.py": {
@@ -139,6 +156,13 @@ THIRD_PARTY_PROVENANCE = {
         "origin": "Built from hackios-xnu-userland/tools/apfs/apfs-tool.c and hackios-xnu-kernel/xnu/files/bsd/miscfs/apfs/apfs_lib.c",
         "license": "Project kernel/userland licenses",
         "license_file": "LICENSES/hackios-xnu-userland.LICENSE",
+    },
+    "sapd": {
+        "files": ["payload/flashboot.apfs (/bin/sapd)"],
+        "origin": "Built from hackios-xnu-userland/userland/src/sapd with github.com/majd/ipatool/v2@v2.7.0 and unicorn-engine/unicorn@2.1.4 into flashboot.apfs (mounted at /private/preboot/bin/sapd, standalone HTTP 127.0.0.1:8099 daemon; Apple CoreFP assets are not distributed and are fetched on device into /private/var)",
+        "license": "MIT (sapd, ipatool) and GPL-2.0-only (Unicorn, sapd executable only; complete corresponding source archive hackios-k90-VERSION-sapd-src.tar.gz emitted alongside release)",
+        "license_file": "LICENSES/sapd-unicorn.GPL-2.0.txt",
+        "notice_file": "LICENSES/sapd-ipatool.LICENSE.txt",
     },
     "vendor-firmware-local-extract": {
         "files": sorted(VENDOR_FIRMWARE),
@@ -220,8 +244,9 @@ def split(root):
             recipes[rel] = {"kind": "cache", "from": "os:System/Library/xpc/launchd.plist"}
         elif rel == "etc/var.skel":
             recipes[rel] = {"kind": "skeleton"}
-        elif rel == COMM_CENTER_ROOT:
-            recipes[rel] = {"kind": "commcenter", "from": COMM_CENTER_REF}
+        elif rel in PATCHED_BINARIES:
+            kind, ref = PATCHED_BINARIES[rel]
+            recipes[rel] = {"kind": kind, "from": ref}
         elif any(rel.startswith(d) for d in PLIST_SOURCES):
             d = next(d for d in PLIST_SOURCES if rel.startswith(d))
             recipes[rel] = {"kind": "plist", "from": PLIST_SOURCES[d] + rel[len(d):]}
@@ -234,22 +259,47 @@ def split(root):
         if rel not in recipes and name.startswith("com.apple.") and not rel.startswith("var/") \
                 and name not in RELEASE_FIRMWARE:
             review.append(rel)
+    refuse_apple_programs({rel: path for rel, path in files.items() if rel not in recipes})
     return recipes, review
 
 
-def commcenter_patcher():
-    import importlib.util
-    script = REPO / "hackios-xnu-userland/userland/mkcommcenter.py"
-    spec = importlib.util.spec_from_file_location("mkcommcenter", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return lambda raw: mod.patch_commcenter_bytes(raw)[0]
+def macho_uuid(path):
+    """LC_UUID of a 64-bit Mach-O file, which patching and signing it again leave as it was; None for others."""
+    with open(path, "rb") as f:
+        header = f.read(32)
+        if len(header) < 32 or header[:4] != b"\xcf\xfa\xed\xfe":
+            return None
+        count, size = struct.unpack_from("<2I", header, 16)
+        commands = f.read(size)
+    offset = 0
+    for _ in range(count):
+        command, length = struct.unpack_from("<2I", commands, offset)
+        if command == 0x1B:
+            return commands[offset + 8:offset + 24]
+        offset += length
+    return None
+
+
+def refuse_apple_programs(files):
+    """Refuse a release file (name -> path) that is an iOS program, changed or not."""
+    ours = {uuid: rel for rel, path in files.items() if (uuid := macho_uuid(path))}
+    for volume, base in IOS_VOLUMES.items():
+        for directory, _, names in os.walk(base):
+            for name in names:
+                path = os.path.join(directory, name)
+                st = os.lstat(path)
+                if not stat.S_ISREG(st.st_mode) or st.st_size < 32:
+                    continue
+                rel = ours.get(macho_uuid(path))
+                if rel:
+                    raise SystemExit(f"{rel}: iOS's {volume}:{os.path.relpath(path, base)} with changes; "
+                                     "a release makes it from the user's IPSW, add it to PATCHED_BINARIES")
 
 
 def fill_edits(root, recipes, skeleton_text):
     """The edit lists, then every recipe made again and compared with the root tree."""
     jobs = {p.name: p.read_bytes() for p in sorted((root / "LaunchDaemons").glob("*.plist"))}
-    patch_cc = commcenter_patcher() if any(r["kind"] == "commcenter" for r in recipes.values()) else None
+    patch = localfiles.binary_patcher(REPO)
     for rel, recipe in recipes.items():
         wanted = (root / rel).read_bytes()
         recipe["path"] = rel
@@ -263,7 +313,7 @@ def fill_edits(root, recipes, skeleton_text):
             recipe["edits"] = localfiles.skeleton_edits(skeleton_text, wanted.decode())
     for rel, recipe in recipes.items():
         made = localfiles.make(recipe, read_ios, skeleton_text, jobs,
-                               lambda name: (root / "fw" / name).read_bytes(), patch_cc)
+                               lambda name: (root / "fw" / name).read_bytes(), patch)
         if made != (root / rel).read_bytes():
             raise SystemExit(f"{rel}: the recipe does not make the file back")
 
@@ -280,13 +330,20 @@ def volume_name():
     return match.group(1)
 
 
-def boot_image(work, kernel, root_image, flashboot, loader_image, name):
-    payload = work / f"{name}-payload.bin"
-    run([sys.executable, K / "xnuloader/mkstandalone.py", "--kernel", kernel, "--ramdisk", root_image,
-         "--boot-image", flashboot, "-o", payload, "--no-lz4"], stdout=subprocess.DEVNULL)
-    out = work / f"{name}.img"
-    run([sys.executable, K / "tools/reseal-loader-img.py", loader_image, payload, "-o", out], stdout=subprocess.DEVNULL)
-    return out
+def seal_variants(bundle, work, loader_image, minimal, payload):
+    reseal = [sys.executable, K / "tools/reseal-loader-img.py"]
+    hashes = {}
+    for version, (filename, key) in localfiles.BOOT_HEADERS.items():
+        shell = bundle / "payload" / filename
+        flags = ["--header-version", str(version)]
+        run([*reseal, loader_image, minimal, *flags, "-o", shell], stdout=subprocess.DEVNULL)
+        boot, reference = work / "boot.img", work / "reference.img"
+        run([*reseal, shell, payload, "-o", boot], stdout=subprocess.DEVNULL)
+        run([*reseal, loader_image, payload, *flags, "-o", reference], stdout=subprocess.DEVNULL)
+        hashes[key] = digest(boot)
+        if hashes[key] != digest(reference):
+            raise SystemExit(f"boot image sealed with {filename} differs from --loader-image (v{version})")
+    return hashes
 
 
 def loader_version(loader_efi):
@@ -297,13 +354,94 @@ def loader_version(loader_efi):
     return match.group(1).decode() if match else None
 
 
+def verify_bundled_ipa(ipa_path, app_name):
+    """Verify a bundled IPA carries Info.plist, its executable, and every icon declared in CFBundleIcons."""
+    prefix = f"Payload/{app_name}.app/"
+    try:
+        with zipfile.ZipFile(ipa_path) as zf:
+            names = set(zf.namelist())
+            info_entry = prefix + "Info.plist"
+            if info_entry not in names:
+                raise SystemExit(f"{ipa_path}: missing {info_entry}")
+            info = plistlib.loads(zf.read(info_entry))
+            executable = info.get("CFBundleExecutable")
+            if not isinstance(executable, str) or not executable or (prefix + executable) not in names:
+                raise SystemExit(f"{ipa_path}: missing executable {prefix}{executable}")
+            icon_files = (
+                info.get("CFBundleIcons", {})
+                .get("CFBundlePrimaryIcon", {})
+                .get("CFBundleIconFiles")
+            )
+            if not isinstance(icon_files, list) or not icon_files:
+                raise SystemExit(f"{ipa_path}: CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconFiles is missing or empty")
+            for base in icon_files:
+                if not isinstance(base, str) or not base:
+                    raise SystemExit(f"{ipa_path}: invalid icon name {base!r} in CFBundleIcons")
+                for scale in (2, 3):
+                    icon_entry = f"{prefix}{base}@{scale}x.png"
+                    if icon_entry not in names:
+                        raise SystemExit(f"{ipa_path}: missing declared icon asset {icon_entry}")
+                    if not zf.read(icon_entry).startswith(b"\x89PNG\r\n\x1a\n"):
+                        raise SystemExit(f"{ipa_path}: {icon_entry} is not a valid PNG")
+    except (OSError, ValueError, zipfile.BadZipFile, plistlib.InvalidFileException) as exc:
+        raise SystemExit(f"{ipa_path}: unreadable bundled IPA: {exc}") from exc
+
+
+def find_kernelcache(ipsw_dir):
+    """Locate the decompressed 23G90 Mach-O kernelcache in the local IPSW directory."""
+    for name in ("kernelcache.release.v57.macho", "kernelcache.macho"):
+        path = Path(ipsw_dir) / name
+        if path.is_file():
+            return path
+    return Path(ipsw_dir) / "kernelcache.release.v57.macho"
+
+
+def verify_kernel_uninjected(kernel_path):
+    """Refuse any kernel carrying injected Apple USB kexts or an ANNBUSB1 stamp."""
+    data = Path(kernel_path).read_bytes()
+    if USB_STAMP_MAGIC in data:
+        raise SystemExit(f"{kernel_path}: contains injected USB stamp (ANNBUSB1); pass an uninjected kernel")
+    if len(data) < 32 or data[:4] != b"\xcf\xfa\xed\xfe":
+        return
+    ncmds, sizeofcmds = struct.unpack_from("<2I", data, 16)
+    if 32 + sizeofcmds > len(data):
+        return
+    off = 32
+    for _ in range(ncmds):
+        if off + 8 > 32 + sizeofcmds:
+            break
+        cmd, cmdsize = struct.unpack_from("<2I", data, off)
+        if cmdsize < 8 or off + cmdsize > 32 + sizeofcmds:
+            break
+        if cmd == 0x19 and cmdsize >= 72:  # LC_SEGMENT_64
+            nsects = struct.unpack_from("<I", data, off + 64)[0]
+            for i in range(nsects):
+                so = off + 72 + i * 80
+                if so + 80 > off + cmdsize:
+                    break
+                sect = data[so:so + 16].split(b"\0", 1)[0].decode("ascii", "ignore")
+                seg = data[so + 16:so + 32].split(b"\0", 1)[0].decode("ascii", "ignore")
+                if (seg, sect) in USB_RESERVED_SECTIONS:
+                    sz, foff = struct.unpack_from("<QI", data, so + 40)
+                    if foff + sz <= len(data) and data[foff:foff + sz].strip(b"\x00"):
+                        raise SystemExit(
+                            f"{kernel_path}: reserved section {seg},{sect} is non-zero; pass an uninjected kernel"
+                        )
+        off += cmdsize
+
+
 def verify_release_root(root, *, complete=False):
-    """Refuse test-only libannibale-ax.dylib or an oversized etc/inject.conf in a release root."""
+    """Refuse test-only files, invalid bundled app icons or an oversized etc/inject.conf in a release root."""
     if complete:  # The redistributable tree omits all locally reconstructed files.
         package_root.check_tree(root)
     if (root / "lib/libannibale-ax.dylib").exists():
         raise SystemExit(f"{root / 'lib/libannibale-ax.dylib'}: test-only ax library must be stripped "
                          "(run tools/k90auto/package.py with AX='')")
+    if (root / "share/av-test-4s.mp4").exists():
+        raise SystemExit(f"{root / 'share/av-test-4s.mp4'}: test-only media fixture must not be shipped in a release")
+    control_ipa = root / "share/AnnibaleControl.ipa"
+    if control_ipa.is_file():
+        verify_bundled_ipa(control_ipa, "AnnibaleControl")
     inject = root / "etc/inject.conf"
     if inject.is_file():
         raw = inject.read_bytes()
@@ -313,7 +451,28 @@ def verify_release_root(root, *, complete=False):
             raise SystemExit(f"{inject}: references test-only libannibale-ax.dylib (pack with AX='')")
 
 
-def verify_app_pack(packed, source_root):
+def flashboot_file_bytes(flashboot, member_path):
+    """Read one regular file out of a packed flashboot.apfs container, or None if absent."""
+    apfs_dir = str(REPO / "hackios-xnu-userland/tools/apfs")
+    if apfs_dir not in sys.path:
+        sys.path.insert(0, apfs_dir)
+    import apfs
+
+    container = apfs.Container(str(flashboot))
+    try:
+        volume = apfs.pick_volume(container, None)
+        found = volume.lookup(member_path)
+        if not found:
+            return None
+        fid, kind = found
+        if kind != 8:
+            return None
+        return volume.inode(fid).contents()
+    finally:
+        container.close()
+
+
+def verify_app_pack(packed, source_root, flashboot=None):
     """Bind the released app library, injection list and helper executables to the pack inputs."""
     manifest = packed / "manifest.json"
     rebuild = "rerun tools/release/build-all.sh package"
@@ -343,6 +502,69 @@ def verify_app_pack(packed, source_root):
     for name in ("inject_app.c", "inject_app_network.inc"):
         rel = f"userland/src/inject/{name}"
         require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
+    userland = source_root / "hackios-xnu-userland"
+    video_files = {
+        "media_dylib_sha256": packed / "root/lib/libannibale-media.dylib",
+        "vt_dylib_sha256": packed / "root/lib/libannibale-vt.dylib",
+        "h264h7_sha256": packed / "root" / package_video.H264H7_PATH.lstrip("/"),
+    }
+    video_inputs = set(package_video.MEDIA_INPUTS + package_video.CODEC_INPUTS)
+    if (any(key in record or path.is_file() for key, path in video_files.items()) or
+            any(rel in record["sources"] or (userland / rel).is_file() for rel in video_inputs)):
+        for key, path in video_files.items():
+            require(path, record, key)
+        for rel in sorted(video_inputs):
+            require(userland / rel, record["sources"], rel)
+        # Release builds always use Iris, even if the caller has an OpenH264 archive set.
+        require(source_root / "hackios-xnu-kernel" / package_video.IRIS_HEADER, record["sources"], package_video.IRIS_HEADER)
+    # The app, daemon and importer are built together. A stale pack can lack all three.
+    control_ipa = packed / "root" / package_control.IPA_PATH.lstrip("/")
+    control_files = {
+        "package_control_sha256": source_root / "tools/k90auto/package_control.py",
+        "settingsd_sha256": packed / "root/bin" / package_control.DAEMON_TARGET,
+        "bootstrap_sha256": packed / "root/bin" / package_control.IMPORTER,
+        "tweaks_dylib_sha256": packed / "root" / package_control.TWEAKS_PATH.lstrip("/"),
+        "control_ipa_sha256": control_ipa,
+    }
+    if (any(key in record or path.is_file() for key, path in control_files.items()) or
+            any(rel in record["sources"] or (userland / rel).is_file() for rel in package_control.SOURCES)):
+        for key, path in control_files.items():
+            require(path, record, key)
+        for rel in package_control.SOURCES:
+            require(userland / rel, record["sources"], rel)
+        try:
+            with zipfile.ZipFile(control_ipa) as archive:
+                for name in ("packages.json", "NOTICE.txt"):
+                    rel = f"userland/src/bootstrap/{name}"
+                    resource = archive.read(f"Payload/AnnibaleControl.app/{name}")
+                    if localfiles.sha256(resource) != record["sources"][rel]:
+                        raise SystemExit(f"{control_ipa}: bundled {name} differs from {rel}; {rebuild}")
+        except (KeyError, OSError, zipfile.BadZipFile) as exc:
+            raise SystemExit(f"{control_ipa}: cannot read bundled resources: {exc}; {rebuild}") from exc
+    jpegd_bin = packed / "root/bin" / package_video.JPEGD_TARGET
+    if ("jpegd_sha256" in record or jpegd_bin.is_file() or
+            any(rel in record["sources"] or (userland / rel).is_file() for rel in package_video.JPEGD_INPUTS)):
+        require(jpegd_bin, record, "jpegd_sha256")
+        for rel in package_video.JPEGD_INPUTS:
+            require(userland / rel, record["sources"], rel)
+        k_jpeg_hdr = source_root / "hackios-xnu-kernel" / package_video.JPEG_KERNEL_HEADER
+        require(k_jpeg_hdr, record["sources"], package_video.JPEG_KERNEL_HEADER)
+        if k_jpeg_hdr.read_bytes() != (userland / package_video.JPEG_USER_HEADER).read_bytes():
+            raise SystemExit(f"{k_jpeg_hdr}: kernel and userland annibale_jpeg.h differ; {rebuild}")
+    if (packed / "root/lib/libBKDM1.dylib").is_file():
+        for rel in ("userland/src/services/bkdm1_mesa.m", "userland/src/apps/fptool.c"):
+            require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
+    jetsam_files = record.get("jetsam_properties")
+    if jetsam_files is not None:
+        if not isinstance(jetsam_files, list) or not all(
+            isinstance(n, str) and n.startswith(localfiles.JETSAM_PROPERTIES_PREFIX) and n.endswith(".plist")
+            for n in jetsam_files
+        ):
+            raise SystemExit(f"{manifest}: invalid jetsam_properties list; {rebuild}")
+        for name in jetsam_files:
+            if not (packed / "root/LaunchDaemons" / name).is_file():
+                raise SystemExit(f"{packed / 'root/LaunchDaemons' / name}: listed in jetsam_properties but missing; {rebuild}")
+        require(source_root / "tools/k90auto/package_jetsam.py", record, "package_jetsam_sha256")
     try:
         binaries = package_root.runtime_files(record)
         metal_sources = package_root.metal_inputs(source_root / "hackios-xnu-kernel")
@@ -356,7 +578,7 @@ def verify_app_pack(packed, source_root):
         raise SystemExit(f"{manifest}: {exc}; {rebuild}") from exc
     for rel in metal_sources:
         require(source_root / "hackios-xnu-kernel" / rel, record["sources"], rel)
-    inputs = ["userland/compile_targets.py", "userland/src/apps/annsh.c", "userland/src/apps/orientd.c",
+    inputs = ["userland/compile_targets.py", "userland/src/apps/annsh.c", *package_root.SERVICE_SOURCES,
               *package_root.INPUT_SOURCES]
     if record["audio_enabled"]:
         inputs.extend(package_root.AUDIO_INPUTS)
@@ -364,19 +586,51 @@ def verify_app_pack(packed, source_root):
         inputs.append(package_root.BLUETOOL_INPUT)
     for rel in inputs:
         require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
+    if record.get("mescal"):
+        require(packed / "root/lib/libannibale-mescal.dylib", record, "mescal_dylib_sha256")
+        expected_sapd = record.get("sapd_sha256")
+        if not isinstance(expected_sapd, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sapd):
+            raise SystemExit(f"{manifest}: missing or invalid SHA-256 for sapd_sha256; {rebuild}")
+        for rel in ("userland/src/inject/inject_mescal.m", "userland/src/inject/mescal_patch.c",
+                    "userland/src/inject/mescal_patch.h", "userland/src/inject/mescal_sapd.c",
+                    "userland/src/inject/mescal_sapd.h", "userland/src/sapd/main.go",
+                    "userland/src/sapd/build.sh", "userland/src/sapd/sapd.entitlements"):
+            require(source_root / "hackios-xnu-userland" / rel, record["sources"], rel)
+        if flashboot is not None:
+            sapd_bytes = flashboot_file_bytes(flashboot, "/bin/sapd")
+            if sapd_bytes is None:
+                raise SystemExit(f"{flashboot}: missing /bin/sapd required by mescal; rebuild flashboot.apfs")
+            if localfiles.sha256(sapd_bytes) != expected_sapd:
+                raise SystemExit(f"{flashboot}: /bin/sapd differs from sapd_sha256 in {manifest}; {rebuild}")
+            if str(Path.home()).encode() in sapd_bytes:
+                raise SystemExit(f"{flashboot}: /bin/sapd carries this machine's home directory path")
 
 
 def private(bundle):
     """Refuse a bundle with an ssh key (userland/build.sh without SHARE=1), Apple binaries, or this machine's home path."""
     home = str(Path.home()).encode()
     verify_release_root(bundle / "root")
-    if (bundle / "root" / COMM_CENTER_ROOT).exists():
-        raise SystemExit(f"{bundle / 'root' / COMM_CENTER_ROOT}: patched Apple binary must come from a commcenter recipe")
+    if (bundle / "payload/kernel.bin").is_file():
+        verify_kernel_uninjected(bundle / "payload/kernel.bin")
+    for rel, (kind, _) in PATCHED_BINARIES.items():
+        if (bundle / "root" / rel).exists():
+            raise SystemExit(f"{bundle / 'root' / rel}: patched Apple binary must come from a {kind} recipe")
     for path in bundle.rglob("*"):
         if ".ssh" in path.parts or path.name.startswith("ssh_host_"):
             raise SystemExit(f"{path}: an ssh key; build the userland with SHARE=1")
-        if path.is_file() and not path.is_symlink() and home in path.read_bytes():
-            raise SystemExit(f"{path}: carries this machine's home directory path")
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as stream:
+                tail = b""
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    block = tail + chunk
+                    if home in block:
+                        raise SystemExit(f"{path}: carries this machine's home directory path")
+                    tail = block[-len(home):]
+            if path.suffix == ".ipa":
+                with zipfile.ZipFile(path) as zf:
+                    for member in zf.namelist():
+                        if not member.endswith("/") and home in zf.read(member):
+                            raise SystemExit(f"{path}!{member}: carries this machine's home directory path")
 
 
 def write_tar(bundle, archive):
@@ -391,23 +645,24 @@ def write_tar(bundle, archive):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("version", help="vMAJOR.MINOR.PATCH, see docs/development.md")
+    ap.add_argument("version", help="vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-topic.N")
     ap.add_argument("--kernel", type=Path, required=True)
     ap.add_argument("--loader-image", type=Path, required=True)
     ap.add_argument("--expect-boot", type=Path)
     ap.add_argument("-o", "--output", type=Path, default=REPO / "out/release")
     ap.add_argument("--allow-dirty", action="store_true")
     args = ap.parse_args()
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", args.version):
-        raise SystemExit("version must look like v0.1.0")
+    if len(args.version) > 31 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z][a-z0-9]*\.[1-9][0-9]*)?", args.version):
+        raise SystemExit("expected v0.1.0 or v0.1.0-topic.1 (up to 31 characters)")
 
     commits = sources(args.allow_dirty)
     root, root_image = PACKED / "root", PACKED / "root.apfs"
     flashboot, loader_efi = REPO / "hackios-xnu-userland/userland/flashboot.apfs", K / "xnuloader/loader-phone.efi"
+    kernelcache, usb_bind_path = find_kernelcache(IPSW), REPO / USB_BIND
     android = [K / "tools/android" / n for n in ANDROID_TOOLS]
     apfs_tools = [REPO / "out/apfs-tool" / n for n in APFS_TOOLS]
-    for path in [root_image, args.kernel, args.loader_image, flashboot, loader_efi, IOS / "rootfs.slt", *android,
-                 *apfs_tools]:
+    for path in [root_image, args.kernel, args.loader_image, flashboot, loader_efi, kernelcache, usb_bind_path,
+                 IOS / "rootfs.slt", *android, *apfs_tools]:
         if not path.is_file():
             raise SystemExit(f"{path}: missing; build it first (docs/development.md)")
     # Do not let direct invocations of the release builder silently pair a
@@ -419,13 +674,19 @@ def main():
             raise ValueError("--kernel does not match the recorded kernel build")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"kernel provenance: {exc}; rerun tools/release/build-all.sh kernel") from exc
+    verify_kernel_uninjected(args.kernel)
+    usb_bind_doc = json.loads(usb_bind_path.read_text())
+    kc_bytes = int(usb_bind_doc["kc_bytes"])
+    kc_sha = str(usb_bind_doc["kc_sha256"])
+    if kernelcache.stat().st_size != kc_bytes or digest(kernelcache) != kc_sha:
+        raise SystemExit(f"{kernelcache}: does not match {USB_BIND} (expected {kc_bytes} bytes, sha256 {kc_sha})")
     shown = loader_version(loader_efi)
     if shown != args.version:
         raise SystemExit(f"{loader_efi} shows loader version {shown}, not {args.version}: build it with "
                          f"RELEASE_VERSION={args.version} tools/release/build-all.sh loader")
     volume = volume_name()
     verify_release_root(root, complete=True)
-    verify_app_pack(PACKED, REPO)
+    verify_app_pack(PACKED, REPO, flashboot=flashboot)
     system = plistlib.loads((IOS_VOLUMES["os"] / "System/Library/CoreServices/SystemVersion.plist").read_bytes())
 
     print("build-release: splitting the root tree")
@@ -467,16 +728,15 @@ def main():
         run([sys.executable, K / "xnuloader/mkpayload.py", "-o", minimal, f"loader.efi={loader_efi}",
              "--identity", "v57", "--usb"], stdout=subprocess.DEVNULL)
         (bundle / "payload").mkdir()
-        shell = bundle / "payload/loader-shell.img"
-        run([sys.executable, K / "tools/reseal-loader-img.py", args.loader_image, minimal, "-o", shell],
-            stdout=subprocess.DEVNULL)
-        boot = boot_image(work, args.kernel, root_image, flashboot, shell, "boot")
-        reference = boot_image(work, args.kernel, root_image, flashboot, args.loader_image, "reference")
-        if digest(boot) != digest(reference):
-            raise SystemExit("a boot image sealed in the loader shell differs from one sealed in --loader-image")
-        if args.expect_boot and digest(boot) != digest(args.expect_boot):
-            raise SystemExit(f"the boot image made here differs from {args.expect_boot}")
-        boot_sha = digest(boot)
+        boot_kernel = work / "kernel-usb.bin"
+        run([sys.executable, K / "tools/usb_inject.py", "inject", "--kc", kernelcache, "--bind", usb_bind_path,
+             "--kernel", args.kernel, "-o", boot_kernel], stdout=subprocess.DEVNULL)
+        payload = work / "standalone.bin"
+        run([sys.executable, K / "xnuloader/mkstandalone.py", "--kernel", boot_kernel, "--ramdisk", root_image,
+             "--boot-image", flashboot, "-o", payload, "--no-lz4"], stdout=subprocess.DEVNULL)
+        boot_hashes = seal_variants(bundle, work, args.loader_image, minimal, payload)
+        if args.expect_boot and boot_hashes["boot_sha256"] != digest(args.expect_boot):
+            raise SystemExit(f"the v1 boot image made here differs from {args.expect_boot}")
 
     shutil.copyfile(args.kernel, bundle / "payload/kernel.bin")
     if digest(bundle / "payload/kernel.bin") != linked["kernel_sha256"]:
@@ -510,12 +770,14 @@ def main():
         "commits": commits,
         "ios": {"version": system["ProductVersion"], "build": system["ProductBuildVersion"], "device": "iPhone18,3",
                 "ipsw": IPSW_SOURCE,
-                "dmg_bytes": {n: (IPSW / f"{n}.dmg").stat().st_size for n in ("os", "systemos", "appos")}},
+                "dmg_bytes": {n: (IPSW / f"{n}.dmg").stat().st_size for n in ("os", "systemos", "appos")},
+                "kernelcache_bytes": kc_bytes, "kernelcache_sha256": kc_sha},
+        "usb_bind": USB_BIND,
         "volume": volume,
         "requires_factory_wifi_mac": True,
         "root": {"mode": package_root.ROOT_MODE, "entries": [list(e) for e in entries]},
         "expected": {"tree_sha256": localfiles.tree_digest(root, include_root=True), "root_sha256": digest(root_image),
-                     "boot_sha256": boot_sha, "zlib": zlib.ZLIB_RUNTIME_VERSION,
+                     **boot_hashes, "zlib": zlib.ZLIB_RUNTIME_VERSION,
                      "firmware_sha256": {r["name"]: r["sha256"] for r in recipes.values() if r["kind"] == "firmware"}},
         "files": {},
     }
@@ -527,6 +789,11 @@ def main():
     archive = args.output / f"{bundle.name}.tar.gz"
     write_tar(bundle, archive)
     (args.output / f"{archive.name}.sha256").write_text(f"{digest(archive)}  {archive.name}\n")
+    sapd_src = args.output / f"{bundle.name}-sapd-src.tar.gz"
+    run(["sh", REPO / "hackios-xnu-userland/userland/src/sapd/build.sh", "--source-archive", sapd_src],
+        stdout=subprocess.DEVNULL)
+    (args.output / f"{sapd_src.name}.sha256").write_text(f"{digest(sapd_src)}  {sapd_src.name}\n")
+    print(f"build-release: {sapd_src} ({sapd_src.stat().st_size} bytes)")
     sizes = {}
     for r in recipes.values():
         sizes[r["kind"]] = sizes.get(r["kind"], 0) + 1
@@ -535,7 +802,7 @@ def main():
                     for e in r["edits"] if e[0] in ("set", "insert"))
     print(f"build-release: {archive} ({archive.stat().st_size} bytes)")
     print(f"build-release: local files by kind {sizes}; property list edits carry {published} bytes of values")
-    print(f"build-release: expected root.apfs {manifest['expected']['root_sha256']}, boot image {boot_sha}")
+    print(f"build-release: expected root.apfs {manifest['expected']['root_sha256']}, boot images {boot_hashes}")
     for rel in review:
         print(f"build-release: review: {rel} is in the release under an Apple name")
 

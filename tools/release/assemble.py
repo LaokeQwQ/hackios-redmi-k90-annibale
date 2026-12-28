@@ -7,7 +7,7 @@ usage: assemble.py ipsw DIR
        assemble.py wifi-mac --serial SERIAL -o FILE
            saves wlan0's permanent address from the phone running Android
        assemble.py build --ipsw DIR --modem IMG --bluetooth IMG --zap FILE [--iris FILE] [--camera DIR]
-                         [--wifi-mac-file FILE] [-o DIR]
+                         [--wifi-mac-file FILE] [--header-version {1,3,4}] [-o DIR]
            makes DIR/root.apfs and DIR/boot-ios.img (default DIR: ./out)
 
 Run it from the unpacked release (hackios-k90-vX.Y.Z/tools/release/assemble.py). --modem and
@@ -21,7 +21,6 @@ Needs Python 3.10 or newer and 7-Zip 23 or newer (7zz or 7z) on PATH; `ipsw` als
 Python package cryptography. The wifi-mac command uses adb to read wlan0 on stock Android.
 """
 import argparse
-import importlib.util
 import json
 import os
 import plistlib
@@ -103,6 +102,22 @@ def fetch_ipsw(target):
             raw.unlink()
         else:
             raw.rename(out)
+    kc_member = ipsw["members"].get("kernelcache")
+    if kc_member:
+        kc_out = target / "kernelcache.macho"
+        kc_bytes = manifest["ios"].get("kernelcache_bytes")
+        kc_sha = manifest["ios"].get("kernelcache_sha256", "")
+        if kc_out.is_file() and (kc_bytes is None or kc_out.stat().st_size == kc_bytes):
+            say(f"{kc_out} is there")
+        else:
+            raw = target / kc_member
+            say(f"downloading {kc_member} (kernelcache.macho)")
+            run([sys.executable, RELEASE / "tools/ipsw/fetch.py", kc_member, raw, ipsw["url"], ipsw["zip_bytes"]])
+            cmd = [sys.executable, K / "tools/usb_inject.py", "extract-kc", raw, "-o", kc_out]
+            if kc_sha:
+                cmd.extend(["--expect-sha256", kc_sha])
+            run(cmd)
+            raw.unlink()
     say(f"{target}: {', '.join(f'{n}.dmg' for n in DMGS)} ready")
 
 
@@ -169,26 +184,42 @@ def firmware(args, recipes, work):
     return files
 
 
-def export_wifi_mac(serial, output):
+def _parse_permanent_wifi_mac(stdout):
     from wifi_mac import normalize_factory_mac
 
+    line = stdout.decode("ascii").strip()
+    prefix = "Permanent address: "
+    if not line.startswith(prefix) or len(line.splitlines()) != 1:
+        raise ValueError
+    return normalize_factory_mac(line[len(prefix):])
+
+
+def export_wifi_mac(serial, output):
     if not serial.strip():
         raise SystemExit("an Android device serial is required")
-    try:
-        result = subprocess.run(["adb", "-s", serial, "shell", "ethtool", "-P", "wlan0"],
-                                capture_output=True, timeout=20, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        raise SystemExit("could not query the selected Android device with adb") from None
-    if result.returncode:
-        raise SystemExit("could not read the permanent wlan0 address from the selected Android device")
-    try:
-        line = result.stdout.decode("ascii").strip()
-        prefix = "Permanent address: "
-        if not line.startswith(prefix) or len(line.splitlines()) != 1:
-            raise ValueError
-        address = normalize_factory_mac(line[len(prefix):])
-    except ValueError:
-        raise SystemExit("Android did not return one valid permanent wlan0 address") from None
+    commands = [
+        ["adb", "-s", serial, "shell", "ethtool", "-P", "wlan0"],
+        ["adb", "-s", serial, "shell", "su -c 'ethtool -P wlan0'"],
+    ]
+    address = None
+    any_zero = False
+    for command in commands:
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=20, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise SystemExit("could not query the selected Android device with adb") from None
+        if result.returncode:
+            continue
+        any_zero = True
+        try:
+            address = _parse_permanent_wifi_mac(result.stdout)
+            break
+        except ValueError:
+            continue
+    if address is None:
+        if not any_zero:
+            raise SystemExit("could not read the permanent wlan0 address from the selected Android device")
+        raise SystemExit("Android did not return one valid permanent wlan0 address")
 
     temporary = None
     try:
@@ -205,13 +236,16 @@ def export_wifi_mac(serial, output):
     say("saved the permanent wlan0 address")
 
 
-def seal_boot(root_image, payload, image, wifi_mac_file=None):
-    command = [sys.executable, K / "xnuloader/mkstandalone.py", "--kernel", RELEASE / "payload/kernel.bin",
+def seal_boot(root_image, payload, image, wifi_mac_file=None, kernel_path=None, header_version=1):
+    kernel = RELEASE / "payload/kernel.bin" if kernel_path is None else kernel_path
+    command = [sys.executable, K / "xnuloader/mkstandalone.py", "--kernel", kernel,
                "--ramdisk", root_image, "--boot-image", RELEASE / "payload/flashboot.apfs", "-o", payload, "--no-lz4"]
     if wifi_mac_file is not None:
         command.extend(["--wifi-mac-file", wifi_mac_file])
     run(command, stdout=subprocess.DEVNULL)
-    reseal = [sys.executable, K / "tools/reseal-loader-img.py", RELEASE / "payload/loader-shell.img", payload, "-o"]
+    shell, _ = localfiles.BOOT_HEADERS[header_version]
+    reseal = [sys.executable, K / "tools/reseal-loader-img.py", RELEASE / "payload" / shell,
+              payload, "--header-version", str(header_version), "-o"]
     if wifi_mac_file is None:
         run([*reseal, image], stdout=subprocess.DEVNULL)
         return
@@ -236,17 +270,12 @@ def check_wifi_mac_input(manifest, path):
         raise SystemExit("this release predates factory Wi-Fi address import")
 
 
-def commcenter_patcher():
-    script = U / "userland/mkcommcenter.py"
-    spec = importlib.util.spec_from_file_location("mkcommcenter", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return lambda raw: mod.patch_commcenter_bytes(raw)[0]
-
-
 def build(args):
     manifest, recipes = load_release()
     check_wifi_mac_input(manifest, args.wifi_mac_file)
+    shell, boot_key = localfiles.BOOT_HEADERS[args.header_version]
+    if boot_key not in manifest["expected"] or f"payload/{shell}" not in manifest["files"]:
+        raise SystemExit(f"release has no verified v{args.header_version} loader")
     seven = seven_zip()
     for name in DMGS:
         dmg = args.ipsw / f"{name}.dmg"
@@ -284,12 +313,12 @@ def build(args):
             elif rel not in by_path:
                 shutil.copyfile(RELEASE / "root" / rel, dest)
         jobs_dir = staging / "LaunchDaemons"
-        patch_cc = commcenter_patcher() if any(r["kind"] == "commcenter" for r in recipes) else None
+        patch = localfiles.binary_patcher(RELEASE)
         order = sorted(recipes, key=lambda r: r["kind"] == "cache")  # the cache reads every finished job
         for r in order:
             jobs = {p.name: p.read_bytes() for p in jobs_dir.glob("*.plist")} if r["kind"] == "cache" else {}
             data = localfiles.make(r, lambda ref: ios[ref].read_bytes(), skeleton, jobs,
-                                   lambda name: fw[name], patch_cc)
+                                   lambda name: fw[name], patch)
             (staging / r["path"]).write_bytes(data)
         for rel, kind, mode, _ in reversed(entries):
             if kind != "link":
@@ -306,20 +335,33 @@ def build(args):
         if same_fw and tree_sha != expected["tree_sha256"]:
             raise SystemExit("the firmware is the release's, but the root image's files differ from the release's")
         root_sha = digest(root_image)
-        say("sealing the boot image")
+        say(f"sealing the boot image with {shell} (v{args.header_version})")
+        usb_bind = manifest.get("usb_bind")
+        boot_kernel = None
+        if usb_bind:
+            kc_path = args.ipsw / "kernelcache.macho"
+            kc_bytes = manifest["ios"].get("kernelcache_bytes")
+            if not kc_path.is_file() or (kc_bytes is not None and kc_path.stat().st_size != kc_bytes):
+                raise SystemExit(f"{kc_path}: missing or wrong size; run `assemble.py ipsw {args.ipsw}` first")
+            boot_kernel = work / "kernel-usb.bin"
+            say("injecting native USB components from local kernelcache")
+            run([sys.executable, K / "tools/usb_inject.py", "inject",
+                 "--kc", kc_path, "--bind", RELEASE / usb_bind,
+                 "--kernel", RELEASE / "payload/kernel.bin", "-o", boot_kernel])
+        seal_kw = {"kernel_path": boot_kernel, "header_version": args.header_version}
         payload = work / "payload.bin"
         boot = work / "boot-ios.img"
         if root_sha == expected["root_sha256"]:
             reference = work / "reference.img"
-            seal_boot(root_image, payload, reference)
-            if digest(reference) != expected["boot_sha256"]:
+            seal_boot(root_image, payload, reference, **seal_kw)
+            if digest(reference) != expected[boot_key]:
                 raise SystemExit("generic boot image SHA-256 differs from the release reference")
             if args.wifi_mac_file is None:
                 shutil.copyfile(reference, boot)
             else:
-                seal_boot(root_image, payload, boot, args.wifi_mac_file)
+                seal_boot(root_image, payload, boot, args.wifi_mac_file, **seal_kw)
         else:
-            seal_boot(root_image, payload, boot, args.wifi_mac_file)
+            seal_boot(root_image, payload, boot, args.wifi_mac_file, **seal_kw)
 
         # Do not replace previously working outputs with a rejected APFS tree or reference.
         with tempfile.TemporaryDirectory(dir=args.output) as fresh:
@@ -357,6 +399,8 @@ def main():
     p.add_argument("--serial", required=True, help="Android device serial for adb")
     p.add_argument("-o", "--output", type=Path, required=True, help="local address file, created with mode 0600")
     p = sub.add_parser("build", help="make root.apfs and boot-ios.img")
+    p.add_argument("--header-version", type=int, choices=tuple(localfiles.BOOT_HEADERS), default=1,
+                   help="match the loader shell tested on this phone (default: 1)")
     p.add_argument("--ipsw", type=Path, required=True)
     p.add_argument("--wifi-mac-file", type=Path, help="file containing the phone's factory Wi-Fi address")
     p.add_argument("--modem", type=Path, required=True)

@@ -2,12 +2,12 @@
 
 这组脚本在没有人操作手机的情况下完成一轮桌面测试：启动带 GPU 加速的 iOS 26，自动解锁、执行一段固定的点按和滑动，截图并拉取日志，结束后复位回 loader，再汇总帧率、温度、CPU 档位和渲染错误。日常入口是 `cycle.py`（第 8 节）；第 3 节是按目录排队的方式。设备操作的约束见 [AGENTS.md](../../AGENTS.md) 第 5 节，命令细节见[真机调试手册](../../docs/plan/device-test-playbook.md)。
 
-槽位假设：这些脚本按「Android 在 B 槽、loader 写在 A 槽的 boot 分区」编写。`cycle.py`、`reboot-lk.py`、`recover-loader.py` 固定执行 `set_active a`，`recover-loader.py` 还断言 Android 的 `ro.boot.slot_suffix` 为 `_b`。Android 在 A 槽的设备需要对调命令里的 a／b，并修改这些脚本。
+槽位说明：HackiOS 与 Android 可位于 A／B 任一槽位；本组脚本目前默认按「HackiOS（loader）在 A 槽、Android 在 B 槽」编写（`cycle.py`、`reboot-lk.py`、`recover-loader.py` 默认执行 `set_active a`，`recover-loader.py` 断言 Android `ro.boot.slot_suffix` 为 `_b`）。Android 在 A 槽的设备需对调命令里的 `a`／`b`，并同步调整这些脚本。
 
 ## 1. 前提与产物位置
 
-- 设备通过 USB 连接主机；`cycle.py` 自动将独立运行态、收尾态或 B 槽 Android 收敛到驻留 loader 的 `idle` 状态（`fastboot -s xnuloader getvar result` 输出 `result: idle`）。同一设备一次只跑一个队列。
-- 驻留双启动 loader 位于 `boot_a`（`hackios-xnu-kernel/out/boot-a-ios.img`），构建见 [annibale UEFI 与 loader 镜像构建](../../docs/analysis/annibale-uefi-build.md)，刷写见[真机调试手册 §3](../../docs/plan/device-test-playbook.md#3-安装驻留-loader)。
+- 设备通过 USB 连接主机；`cycle.py` 自动将独立运行态、收尾态或对侧 Android 槽位收敛到驻留 loader 的 `idle` 状态（`fastboot -s xnuloader getvar result` 输出 `result: idle`）。同一设备一次只跑一个队列。
+- 驻留双启动 loader 刷写在 HackiOS 所在槽位的 `boot` 分区（本地默认产物 `hackios-xnu-kernel/out/boot-a-ios.img`），构建见 [annibale UEFI 与 loader 镜像构建](../../docs/analysis/annibale-uefi-build.md)，刷写见[真机调试手册 §3](../../docs/plan/device-test-playbook.md#3-安装驻留-loader)。
 - 主机需要 Python 3.12 或更新版本、`adb`、`fastboot`；截图转换需要 `ffmpeg`，截图统计需要 NumPy。
 - 输出目录默认是 `docs/progress/evidence/k90auto`（Git 忽略），可用 `K90_EVIDENCE` 改。一轮的目录是 `kernel-<内核名>-<标签>/`，含 `manifest.json` 和 `run/`（`s###.log` 日志快照、截图、`commands.jsonl`、`reboot.json`、`tour.json`）。
 - `run-auto.py` 按 `manifest.json` 校验载荷、辅助盘与启动卷的大小和 SHA-256，核对载荷实际启动参数；要求 loader 报告 `ramdisk-protocol: 1` 且常驻区为空。这里的常驻启动区只接收不超过 64 MiB 的 `flashboot.apfs` 引导卷，系统卷和可变数据都不放入该区域。`EXPECT_PAYLOAD_SHA256`、`EXPECT_ROOT_SHA256`、`EXPECT_BOOT_SHA256` 可再指定期望值，build-id 记入 `reboot.json`。
@@ -17,7 +17,7 @@
 
 - 系统盘 `hackios-xnu-userland/userland/system26.apfs`：构建见[开发指南](../../docs/development.md) §6，磁盘部署见[双系统分区与持久化部署手册](../../docs/plan/dual-boot-setup.md)。
 - 启动卷 `hackios-xnu-userland/userland/flashboot.apfs`：在 `hackios-xnu-userland/userland/` 执行 `FLASHBOOT=1 FLASHBOOT_ONLY=1 CRYPTEXES=flash bash build.sh`，只编译 `stage0` 并生成小型 APFS 启动卷。系统卷从 UFS 挂载，切根路径与待完成的真机验收见[根文件系统说明](../../docs/analysis/rootfs-strategy.md)。
-- iOS 26 内核（12377 线）从头构建按[内核仓库说明](../../hackios-xnu-kernel/README.md)（[GitHub](https://github.com/iola1999/hackios-xnu-kernel/blob/k90-port/README.md)）§2，构建完执行 `python3 tools/k90auto/register-kernel.py 12377-<名字>`：内核复制为 `hackios-xnu-kernel/out/xnu12377-<名字>.bin`，记录写进 `kernel-12377-<名字>/kernel.json`，`cycle.py --kernel 12377-<名字>` 和 `make-payload.py` 从这份记录取内核并核对哈希。默认内核记录名见 [`cycle.py`](cycle.py) 的 `KERNEL`，新环境先登记本地构建，再用 `--kernel` 指定。
+- iOS 26 内核（12377 线）从头构建按[内核仓库说明](../../hackios-xnu-kernel/README.md)（[GitHub](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale/blob/k90-port/README.md)）§2，构建完执行 `python3 tools/k90auto/register-kernel.py 12377-<名字>`：内核复制为 `hackios-xnu-kernel/out/xnu12377-<名字>.bin`，记录写进 `kernel-12377-<名字>/kernel.json`，`cycle.py --kernel 12377-<名字>` 和 `make-payload.py` 从这份记录取内核并核对哈希。默认内核记录名见 [`cycle.py`](cycle.py) 的 `KERNEL`，新环境先登记本地构建，再用 `--kernel` 指定。
 - iOS 26 内核在 Mac 上增量构建：在 `hackios-xnu-kernel/` 下按上一版 `kernel-12377-<名字>/kernel.json` 里 `build.command` 记录的命令执行 `xnu26/build-macos.sh`（`KERNEL_UUID` 换新值）。实际构建树由 [`xnu26/env-macos.sh`](../../hackios-xnu-kernel/xnu26/env-macos.sh) 的 `XNU26_SRC` 选择，`build-macos.sh` 自动同步 `xnu/files/` 的改动。完成后用 `register-kernel.py 12377-<名字> <实际构建树>` 复制产物并登记新的 `kernel.path`、`kernel.bytes`、`kernel.sha256`，`make-payload.py` 从这份记录取内核并核对哈希。
 - AIR 库：`build-air.py` 是唯一的构建入口，先把 `hackios-xnu-userland/tools/mesa/air/` 的源码复制进 arm64e 构建树再编译、签名，记录写在 `out/ios26-resume/mesa-arm64e/air-build-record.json`；`--check` 只核对。构建树由 `setup-mesa-arm64e.py` 建立，步骤见 [arm64e 用户态构建 §6](../../docs/analysis/2026-10-28-arm64e-userland-build-path.md#6-构建树从仓库重建)。
 - 根盘、Metal 驱动与注入库：`package.py`（第 7 节）。
@@ -84,11 +84,11 @@ K90_FREEZE_OFF=1 python3 tools/k90auto/run-auto.py ROUND_DIR 0 0,0,5
 - 留机运行：`run/leave-running` 出现时取最后一份日志后结束，内核继续运行，`reboot.json` 的 `left` 记为 `running-held`；下一轮启动前由 `cycle.py` 的 `ensure_loader_idle()` 收敛到空闲 loader。
 - 收尾：`oem stop` 后按秒轮询状态（`K90_STOP_WAIT`，默认 70 秒），离开 running 后先 `get_staged` 保存 loader 持有的快照，再取串口日志。自动复位仅接受 `returned`、`returned-held`、`hung`、`hung-held` 及其完整零错误状态；未知状态、格式错误或复位命令失败会停止队列。内核始终不应答时不复位，保存 `running.log` 并以非零退出。`reboot.json` 的 `left` 记复位前的状态，完成条件是 loader 重新应答 idle 且启动卷常驻区为空。源码与实测见[无人值守收尾](../../docs/analysis/2026-10-28-unattended-teardown.md)。
 - `returned-held` 表示设备或内存未完成交接。复位成功时 `ready_for_next_run` 仍可为真，但本轮以非零退出；`reboot.json` 的 `failed` 保留失败状态。
-- 开机菜单：倒计时期间 `getvar result` 同样回答 `idle`，倒计时结束后菜单自动启动 `boot_a` 的载荷。`getvar boot-menu` 在倒计时期间回答 `active`，其余时间回答 `off`；判据见 [USB 恢复经验 §6.7](../../docs/analysis/2026-10-25-usb-recovery-lessons.md#67-刚开机的菜单与-fastboot-空闲)。
+- 开机菜单：倒计时期间 `getvar result` 同样回答 `idle`，倒计时结束后菜单自动启动 HackiOS 所在槽位（`boot_<hackios_slot>`）的载荷。`getvar boot-menu` 在倒计时期间回答 `active`，其余时间回答 `off`；判据见 [USB 恢复经验 §6.7](../../docs/analysis/2026-10-25-usb-recovery-lessons.md#67-刚开机的菜单与-fastboot-空闲)。
 - `run-auto.py` 在上传前和收尾读到 `idle` 时都查询 `boot-menu`，为 `active` 就发 `oem recovery` 锁定 Fastboot 空闲态；上传前锁定失败则拒绝上传。旧 loader 回答空值或错误时按原逻辑处理。
 - 收尾时菜单仍在倒计时，说明设备曾复位后重新开机：输出 `RESTARTED` 一行，`reboot.json` 的 `restarted` 记为 `true`，本轮以失败结束（`failed.state` 为 `idle` 或 `restarted`）。其余情况 `restarted` 为 `false`。
 
-`round-run.py ROUND_DIR [SECONDS] [TIMING]` 是 `cycle.py` 的测试轮启动入口，在 `run-auto.py` 外面加两项：一轮 5 秒内以 `returned` 结束且日志有 `PANIC caller` 时视为早期启动 panic，最多重试 `K90_PANIC_RETRY`（默认 3）次，全部 panic 时以 3 退出；设备处于 LK 时检查 `slot-retry-count:a`，低于 3 先 `set_active a`。
+`round-run.py ROUND_DIR [SECONDS] [TIMING]` 是 `cycle.py` 的测试轮启动入口，在 `run-auto.py` 外面加两项：一轮 5 秒内以 `returned` 结束且日志有 `PANIC caller` 时视为早期启动 panic，最多重试 `K90_PANIC_RETRY`（默认 3）次，全部 panic 时以 3 退出；设备处于 LK 时检查 HackiOS 所在槽位重试计数（默认 `slot-retry-count:a`），低于 3 先执行 `set_active` 重置。
 
 ### 3.1 向手机推送目录
 
@@ -156,9 +156,12 @@ python3 -B tools/k90auto/tests/test-rsh-temp.py
 - 现有异常截图计数针对 GMEM 分 bin 边界下方的状态栏蓝色块（2026-10-25 的 framebuffer fetch 缓存问题）。每个图形批次还需实际打开截图，检查桌面组件、多任务卡片及转场画面；采样、原图审阅和缺样判定见[真机调试手册 §7.1](../../docs/plan/device-test-playbook.md#71-图像审阅与短暂异常)。
 - 温度和 CPU 档位来自 `cpufreq=1` 或 `2` 时内核每 30 s 写的日志。`N by temperature, M without a reading` 区分限频由读数触发还是没有读数触发；判断限频是否守住看紧跟的 `hot ticks` 一行。
 - backboardd 的 GPU 时间按 pass 拆分：`JOB_ENV` 加 `com.apple.backboardd.plist:ANNIBALE_PASS_TIMES=1` 和 `com.apple.backboardd.plist:FD_GPU_TRACEPOINT=-all,+render_pass,+draw_ib,+compute,+blit,+nondraw,+tile_loads,+tile_stores`，日志每 5 秒打印一组 `pass times`。AIR 库要带 `tools/mesa/rebase-26/0008`，读法见[GPU 提频后的 120 Hz](../../docs/analysis/2026-11-02-120hz-after-gpu-clock.md) §6；带 `0018` 时还会为不低于 2 ms 的 draw 打印 `draw gpu slow`，每个进程每 5 秒最多 4 行。
+- `triage-log.py [--top N | --all] [--baseline PATH] [--json] [--ips PATH ...] TARGET...` 按频次聚类单轮日志、合并轮次目录和 `.ips` 崩溃报告中的 `usertrap`（自动减去共享缓存 slide）、`userabort`、payload 终止、`SIGKILL`／jetsam、核心守护进程多 PID 重启、GPU 卡死／SMMU 故障与 `pmic-pon` 复位记录。
+- `bench-compare.py [--rounds N] [--warmup W] [--limit PCT] [--higher-is-better] [--summary FILE] [--json]` 按 `BASE HEAD HEAD BASE ...` 交替顺序运行或离线比对配对指标（含 `ui-fps.py --json`），用十进制算术要求中位数和最佳值同时越界才判回归，避免热波动和单次噪声误报。
+- `frame-gaps.py [--hz 120] [--min-ms 50] [--pause-ms MS] [--top 10] [--markdown] [--json] TARGET` 统计无触摸或带触摸日志的帧呈现间隔（中位数、P95、P99、最大、`>=50 ms`、`>=100 ms`）、刷新倍数直方图及 `ready->present` 延迟，兼容 `k90auto` 轮次目录与三列纳秒延迟采样文件。
 - 震动、亮度、声音等需要人感知的项目不在判定范围内。
 
-离线检查：`python3 tools/k90auto/tests/test-tools.py` 用临时替身代替 fastboot，覆盖帧间隔分组、快照合并、队列失败后停止、收尾状态、开机菜单的锁定与 `restarted` 记录、启动卷上传顺序及大小和状态不符的拒绝路径。`recover-loader.py` 与 `cycle.py` 的状态判断分别由 `tests/test-recover-loader.py`、`tests/test-cycle-state.py` 覆盖。
+离线检查：`python3 tools/k90auto/tests/test-tools.py` 用临时替身代替 fastboot，覆盖帧间隔分组、快照合并、队列失败后停止、收尾状态、开机菜单的锁定与 `restarted` 记录、启动卷上传顺序及大小和状态不符的拒绝路径。`recover-loader.py`、`cycle.py`、`triage-log.py`、`bench-compare.py` 与 `frame-gaps.py` 的离线回归分别位于 `tests/test-*.py`（`tools/run-host-tests.py` 自动发现）。
 
 ## 5. 软件进入 LK FASTBOOT
 
@@ -176,7 +179,7 @@ python3 tools/k90auto/reboot-lk.py docs/progress/evidence/k90auto/reboot-lk-RUN 
 - `--serial` 缺省时读 `ANDROID_SERIAL`。输出目录必须尚未存在。载荷变更后重新核对完整哈希。
 - `--payload` 必须是这份准备载荷；误传轮次载荷时内核会再起一次并停在 `hung-held`，工具报 `Probe return timed out; reboot not sent`。
 - 每条命令的 stdout、stderr、退出码、时限和耗时写入 `commands.jsonl`，准备日志与最终状态写入 `prepared.log`、`result.json`。哈希、状态或 prepared 校验失败时不发送 reboot；复位应答丢失后仍有界检查枚举，成功条件是实际读到 LK。
-- `--return-loader` 往返回到 loader，用于恢复 A 槽重试次数：在 LK 要求 `slot-successful:b=yes`、`slot-unbootable:b=no`，执行 `set_active a`，读回 `slot-retry-count:a=7`、`slot-unbootable:a=no` 才发回程 reboot；回程要求重新读到同一 build-id 的 xnuloader、`result=idle`、空的启动卷常驻区、协议 1 和下载窗口 `0x08000000`（旧 loader 构建为 `0x03700000`）。任一条件不满足就停下并保留现场。只改活动槽位与启动元数据，不刷写镜像，实测往返约 26 秒。
+- `--return-loader` 往返回到 loader，用于恢复 HackiOS 所在槽位重试次数（当前脚本默认 HackiOS 在 `a`、Android 在 `b`）：在 LK 要求对侧 Android 槽位 `slot-successful:<android_slot>=yes`、`slot-unbootable:<android_slot>=no`，执行 `set_active <hackios_slot>`，读回 `slot-retry-count:<hackios_slot>=7`、`slot-unbootable:<hackios_slot>=no` 才发回程 reboot；回程要求重新读到同一 build-id 的 xnuloader、`result=idle`、空的启动卷常驻区、协议 1 和下载窗口 `0x08000000`（旧 loader 构建为 `0x03700000`）。任一条件不满足就停下并保留现场。只改活动槽位与启动元数据，不刷写镜像，实测往返约 26 秒。
 
 离线检查为 `python3 tools/k90auto/test-reboot-lk.py`，用 fastboot 替身跑 19 项测试，不操作设备。
 
@@ -201,7 +204,7 @@ python3 tools/k90auto/ui-health.py docs/progress/evidence/k90auto/RUN/device-*.l
 | `SCREEN_TIME_EVENTS=1` | 顶层打包 | 保留原生迁移、设置变化、应用注册和时钟通知。页面显示和应用归因需要单独核对。 |
 | `USB_DEVICE_EVENTS=1` | 基础构建与顶层打包同时设置 | 保留设备事件和 configd 启动条件。开关变化时重建基础目录，不能凭任务存在判断 USB 已枚举。 |
 
-启动参数 `bt_baud` 可省略，也可显式指定 `115200` 或 `3000000`。保留默认速率，高速仅供对照。性能悬浮窗参数 `fb_overlay` 接受 `0` 关闭、`1` 性能、`2` 电池与亮屏统计。详见[源码预览验证记录](../../docs/progress/2026-12-21-offline-host-fixes.md)。
+启动参数 `bt_baud` 可省略，也可显式指定 `115200` 或 `3000000`。保留默认速率，高速仅供对照。性能悬浮窗参数 `fb_overlay` 接受 `0` 关闭、`1` 性能、`2` 单行紧凑、`3` 电池与亮屏统计。旧分支的用量页已从 `2` 调整到 `3`，详见[悬浮窗模式](../../docs/analysis/2026-12-19-framebuffer-performance-overlay.md#1-功能与开关)。
 
 `package.py` 组装 iOS 26 根盘：用 xcrun clang 编译 shim、Metal 驱动（`hackios-xnu-kernel/tools/userland-driver/`）和 SpringBoard 适配库等 arm64e 库，把 `build-air.py` 签好名的 AIR 库与这些库装进根盘副本，写入 `etc/inject.conf`、backboardd 的 `ANNIBALE_SB_METAL=1` 与 `etc/rc.jobs`，补上 `jobs/` 里的 launchd 任务，用 `mkapfs.py` 打包，最后逐文件回读校验并把哈希写进 `manifest.json`。从工作区根目录运行 `python3 tools/k90auto/package.py`。
 
@@ -222,9 +225,12 @@ python3 tools/k90auto/ui-health.py docs/progress/evidence/k90auto/RUN/device-*.l
 | `DIRTY_REGIONS` | `1` | backboardd 默认只重绘变化区域；`0` 设置 `CA_DISABLE_DIRTY_REGIONS=1`，整帧重绘供对照，定义见 [`package.py`](package.py) |
 | `MSAA` | 关 | `1` 时 backboardd 与 SpringBoard 的渲染 pass 用 4 倍采样 |
 | `WIFI_FW` | 自动 | `out/fw-wifi/` 里有驱动读的四个文件（`amss20.bin`、`regdb.bin`、`bd_p11.elf`、`phy_ucode20.elf`，约 6.9 MB）时放进根盘；`1` 放入全部文件（约 27 MB）；`0` 不放 |
+| `AV_TEST` | `0` | 设为 `1` 时把本地 `hackios-xnu-userland/out/av-test-4s.mp4` 放到测试盘。日常和发布包默认不含该文件。若旧的 `userland/root` 已带样片，先用 `COMPILE_ONLY=1 SHARE=1 AV_TEST=0 bash hackios-xnu-userland/userland/build.sh` 重建。 |
 | `AX` | `SpringBoard Preferences MobileSafari Weather MobileSMS MobileNotes MobileMail MobileCal Files` | 插入 `libannibale-ax.dylib` 的进程，默认列表见 [`package.py`](package.py) 的 `AX_PROCESSES`；空字符串时不插入。供 `ui.py` 按文字查找和点按；发版打包时通过 `AX=""` 剥离。整个注入配置写进 `kern.exec_inject`；`package.py` 要求去掉末尾换行和空格后的 UTF-8 长度至多 4094 字节 |
 | `STATUSBAR` | 同 `AX` 默认列表 | 插入独立状态栏布局库 `/annibale/lib/libannibale-statusbar.dylib`（`statusbar26.m`）的进程，默认列表见 [`package.py`](package.py) 的 `STATUSBAR_PROCESSES`；把状态栏的时间和电池各向屏幕边缘移 12 点（[状态栏布局分析](../../docs/analysis/2026-11-02-status-bar-layout.md) §6），空字符串时不插入 |
 | `AUDIO` | `1` | 放行音频任务（audiomxd 等）并把 `AnnibaleAudio.driver` 按 arm64e 重新编译，音量键、音量条和控制中心的音量滑块可用（还没有声音）；`0` 不放行 |
+| `TOUCHID_TRACE` | 关 | 打包 Touch ID 组件时设为 `1`，将指纹操作的顺序、状态和返回值追加到设备的 `/private/var/annibale/fingerprint/bkdm1.log`，权限 `0600`。下一条记录会使文件超过 256 KiB 时，旧文件移至 `bkdm1.log.1`，再写入新文件。判读见 [P15 第二阶段录入诊断](../../docs/analysis/2026-12-25-touchid-feasibility.md#101-第二阶段录入诊断)。 |
+| `MESCAL` | `1` | 向 `Weather`、`WeatherWidget`、`com.apple.weatherkit.authservice` 插入 `libannibale-mescal.dylib`，并在 `etc/rc.jobs` 后台启动启动卷内的 `/private/preboot/bin/sapd -home /private/var/annibale-sapd/sapd-home`（Apple 资产首次联网自动拉取缓存至数据卷；`sapd` 未就绪时自动回退原函数）；`0` 时关闭 |
 | `PAYLOAD_PROGRAMS` | 空 | `路径[:路径]`，把重新构建的程序装进根盘 |
 | `GPU_SPEED` | `3` | 记进 manifest，与载荷的 `adreno8_speed` 不一致时 `make-payload.py` 拒绝 |
 
@@ -365,7 +371,7 @@ python3 tools/k90auto/respin.py docs/progress/evidence/k90auto/kernel-NAME-LABEL
 - 如果 MPSS 公告 DSD 服务，接着读 `DSD current DDS` 对照当前数据订阅。该行的 `subscription` 从 1 开始，`-1` 表示没有返回该字段。轮次不发送 DSD 切换命令。
 - 支持 PDC 查询的内核另在日志中以 `PDC primary` 和 `PDC secondary` 报告运营商软件配置。`active` 和 `pending` 分别表示是否返回活动配置和待切换配置；两项订阅都返回活动配置时，`matches_primary` 记录其是否相同。查询只读取配置，不打印配置 ID，也不切换订阅。
 - `PDC … info` 记录活动配置的版本。`cmcc=1` 表示配置说明中找到中国移动标识，`0` 表示说明存在但没有该标识，`-1` 表示说明缺省。
-- 启动测试轮前由 `ensure_loader_idle()` 将运行态（`oem stop` 后 `reboot` 加 `oem recovery`）、收尾态或 B 槽 Android（`recover-loader.py`）收敛到已枚举的 `xnuloader` 且 `result` 为 `idle`、启动卷常驻区为空，`boot-menu` 为 `active` 时视为未就绪。`recover-loader.py` 读到菜单仍在倒计时时输出 `RESTARTED` 一行，`cycle.py` 原样打印。显式指定 `LOADER_IMAGE` 或设置 `CYCLE_CHECKPOINT=1`（配合 `ANDROID_SERIAL`）时经 `reboot-lk.py` 进 LK、`set_active a` 并读回 `slot-retry-count:a: 7`，再启动对应镜像。
+- 启动测试轮前由 `ensure_loader_idle()` 将运行态（`oem stop` 后 `reboot` 加 `oem recovery`）、收尾态或对侧 Android 槽位（`recover-loader.py`）收敛到已枚举的 `xnuloader` 且 `result` 为 `idle`、启动卷常驻区为空，`boot-menu` 为 `active` 时视为未就绪。`recover-loader.py` 读到菜单仍在倒计时时输出 `RESTARTED` 一行，`cycle.py` 原样打印。显式指定 `LOADER_IMAGE` 或设置 `CYCLE_CHECKPOINT=1`（配合 `ANDROID_SERIAL`）时经 `reboot-lk.py` 进 LK、重置 HackiOS 所在槽位重试计数（脚本默认 `set_active a` 并读回 `slot-retry-count:a: 7`），再启动对应镜像。
 - `--hold` 在操作截图并写出 `render-report.txt` 后不结束这一轮，运行满 `--seconds` 或收到 `respin.py --stop` 才结束。期间用 `respin.py` 改驱动设置、重启进程，不必重新打包和上传辅助盘；需要 12377-cmd14 起的内核和带 `setenv`、`addenv`、`restart` 的 annsh。SpringBoard 被结束后停在 backboardd 的转圈界面，所以修改 SpringBoard 的设置仍须重新启动测试轮。
   - `--env` 把 `kern.annibale.env` 设为给出的词（`进程名:变量=值` 或 `进程名:-变量`），超过 119 字符时拆成一条 `setenv` 和若干条 `addenv`；不带词时清空。
   - `--restart` 向同名进程发 SIGKILL，由 launchd 重新启动；驱动在进程加载时把本进程名下的设置写进环境变量，覆盖 plist 里的同名变量，每条打印 `kern.annibale.env: 词`。
@@ -402,9 +408,38 @@ python3 tools/k90auto/fb_filmstrip.py --recording out/rec-home-longpress/recordi
 python3 tools/k90auto/fb_filmstrip.py --arm 4 --scanout --usb-shots 8 --out-dir out/rec-usb-compare
 ```
 
-- `--arm N` 经 `rsh.py` 写 `sysctl kern.annibale.rec_arm=N`，执行 `--cmd`（省略时静置等待 `N` 秒），再置 `0` 停止录制，经 `fastboot oem stage` 拉回 `recording.bin` 与 `loader.log`；加 `--scanout` 时写 `-N`，直接采样 DPU 当前在屏物理扫描缓冲。
-- 留机后使用 `--scanout --usb-shots N`，由同一脚本在录制窗口内采集最多 N 张 USB 截图。`report.json` 的 `usb_overlap` 给出整张匹配同一帧的误差，以及上下两段分别匹配录制帧的误差和分界行。比较使用同轮录制的全部帧；缓冲写满或两个样本相似时须查看原图与帧时间。
-- 自动异常检测覆盖四类规则：整屏瞬态黑闪 `BLACK_FLASH`、中部横向黑带 `HORIZ_BAND`、相邻帧大幅往复跳变 `FLICKER_ALT` 与非全屏边缘暗带 `DARK_FRINGE`，同时收集录制时间窗内的 `annibalemetal` 与 `adreno8` 分配／提交错误。离线单测见 `python3 tools/k90auto/tests/test-fb-filmstrip.py`。
+- `--arm N` 经 `rsh.py` 写 `sysctl kern.annibale.rec_arm=N`，执行 `--cmd`，命令一结束就置 `0` 停止录制。省略命令时等待 `N` 秒。加 `--scanout` 时写 `-N`，合成路径采样刚交给显示控制器的缓冲，直出路径仍可采样源表面。录制完成后拉回 `recording.bin` 与 `loader.log`。
+- 留机后使用 `--scanout --usb-shots N`，由同一脚本在录制窗口内采集最多 N 张 USB 截图。`report.json` 的 `usb_overlap` 按截图与录制尺寸推算步长 2～8，只有唯一匹配才输出 `rec_step`、单帧误差、上下两段分别匹配录制帧的误差和分界行。比较使用同轮录制的全部帧。若只有截图出现拼接，需另查面板和录制帧是否也有闪烁。
+- 自动异常检测覆盖四类规则：整屏瞬态黑闪 `BLACK_FLASH`、中部横向黑带 `HORIZ_BAND`、相邻帧大幅往复跳变 `FLICKER_ALT` 与非全屏边缘暗带 `DARK_FRINGE`，同时收集输入日志中的 `annibalemetal` 与 `adreno8` 分配／提交错误。离线单测见 `python3 tools/k90auto/tests/test-fb-filmstrip.py`。
+
+分析半屏白闪时，给同一段视频分别保存半屏和全屏的 `--scanout` 短录屏及日志。只有日志时运行 `python3 tools/k90auto/fb_filmstrip.py --log loader.log --out-dir out/rec-log`，读取图层变化和最近一次非流式录制的记录。流式录屏不会逐帧输出 `tl: rec`。
+
+连续滑动几十秒时，诊断载荷用 `rec_ring=1 rec_step=8 touch_lat=1 rec_secs=0`，每个场景单次 `--arm 45 --scanout`，半屏、全屏各用一个新目录。把滑动持续到结束前几秒。环形缓冲覆盖最旧的帧，45 秒是录制窗口。以 1156×2510 面板、实际分配 96 MiB 为例，步长 8 的 144×313 画面可留 744 帧，每秒写 120 或 60 帧时分别保留末尾约 6.2 或 12.4 秒。默认步长 3 只能留 104 帧。
+
+按 `kern.annibale.rec_info` 第七项实际字节数扣除 32 字节头，再除以 `8 + 宽 × 高 × 3` 并向下取整。运行时复用已分配的缓冲，`rec_secs=0` 时单改 `rec_mb` 不会扩大它。读取扫描缓冲、缩小和写入都在显示锁内，录制可能影响交互时序。日志环独立覆盖，只分析两者都保留的时段。缩略图默认最多展示 48 帧，逐帧核对用完整的 `frame_stats`。
+
+`report.json` 的 `frame_stats` 按 `rec_idx` 和时间戳匹配 `tl: rec`。环形缓冲覆盖旧帧后，`rec_idx` 仍按物理位置编号。对照画面时选 `tl_match=matched` 的帧，检查 `drew`、`set`、`clr` 和 `sids`。
+
+差分提交中，`set` 和 `clr` 保留请求原值，`sids` 列出入队后各槽的表面编号。`slot0` 的 `submitted` 表示本次提交了表面，`retained` 表示沿用上次设置的表面，`omitted` 表示未更新且快照没有表面，`cleared` 表示明确清空。旧驱动仅记录本次提交的 ID。还要核对 `resolved` 和有效矩形，才能确定是否可以绘制。
+
+只需数值时运行 `python3 tools/k90auto/fb_flash_check.py --recording recording.bin --log loader.log --split 0.5`。`--split` 是上区高度占比，按实际评论区分界调整。工具逐帧读取，输出上下区域的短暂近白、近黑、恢复和锁存统计。稳定的亮底不会触发短闪判据。闪烁时若露出的底图既不白也不黑，还需按图层提交状态对比亮度变化。 明确清除图层后很快恢复，也可能出现同样的像素变化。判断故障前需结合 `clr`、锁存间隔和控件的预期行为。
+
+已有脱敏数值时，可用 `python3 tools/k90auto/fb_flash_check.py --metrics metrics.json --report report.json --log tl.log` 复算提交、锁存、区域均值和相邻帧变化。`metrics.json` 按录制顺序逐帧保存 `[rec_idx, ns, video_mean, ui_mean, video_mad, ui_mad]`。后两项为区域内逐通道绝对差的平均值。仅有数值时无法重算像素覆盖率或与更早画面的逐像素差异。
+
+[无声测试应用](../../hackios-xnu-userland/userland/src/tests/inline_movie/Inline.m)另有固定标记和列表。运行 `python3 tools/k90auto/tests/check-inline-movie.py --recording recording.bin --log tl.log --mode half` 核对半屏滚动，改用 `--mode full` 核对全屏。应用未铺满面板时以物理像素指定 `--window X Y W H`。这些位置和颜色只适用于测试应用。
+
+`frame_stats[].tl` 的 `named` 按非零 ID 计算。新日志追加 `resolved`、`en`、`empty_src`、`empty_dst`，分别标记查找成功、启用字段非零、源宽高至少一项非正、目标宽高至少一项非正的槽位。四项按十六进制掩码导出，旧日志为 `null`。后缀截断时保留原始基础字段，四项均置为 `null`，`tl_incomplete_lines` 加一。对照白闪前后图标和视频区域，分别检查未提交、主动清除、查找失败和空矩形，见 [G51 合成对照](../../docs/analysis/2026-10-28-iomfb-selector-names.md#102-合成与锁存的对照)。
+
+现行日志在四项掩码后追加 `direct` 和 `fmt`，分别表示取样时直出是否活跃和录制所读像素的格式。旧记录缺少的字段为 `null`。`0x42475241` 为 BGRA，`0x6c313072` 为 `l10r`。录制按各通道位宽将 10 位颜色转换为 8 位。DPU 缩放复制时按源宽高和行跨度取样。面板亮度、硬件叠层和色彩校正仍需独立核对。
+
+非流式环形录制每隔 32 个物理位置核对多层重叠区。`tl: overlap` 给出交换编号、两层的源和目标矩形及各自的格式。`zero` 和 `full` 是第一层在 64 行、每行 7 个采样点中完全透明和完全不透明的点数。`rows` 的两个十六进制掩码分别表示该行至少 4 个点完全透明或完全不透明，最低位为顶行。视频是否为 10 位须查对应平面格式。`tl: rec` 中的取样格式可能已经是合成后的 BGRA。
+
+`latch_status=latched` 需要录制帧唯一匹配、`drew=1`，且下一次录制前的首条 `tl: l` 为同一交换编号，时间不早于本次录制。`not_drawn` 表示未重绘，`unconfirmed` 表示缺少对应锁存，`unmatched` 表示录制帧未能唯一匹配日志。只有连续确认的两帧才计算 `observation_gap_us`，硬件帧计数差有效时另给 `refreshes_to_next`。观测时间包含驱动读取延迟。半屏的白闪帧应同时核对视频和控件，再查同一段全屏画面的对照结果。
+
+`layer_changes` 按输入日志的行号列出 `MiniIOMobileFramebuffer: swap #` 记录。只有非零 IOSurface ID 所在的槽位变化时才打印。`layers=0x3` 表示槽 0 和 1 均有 ID，`0x2` 表示只有槽 1 有 ID。后面四个数是各槽的 ID。
+
+- `shown` 取自 `#` 后的处理计数，包含画面未改变的提交。`swap_id` 是该次交换的实际编号。旧行缺少 `swap_id`、`set` 和 `clr`，缺失字段为 `null`，`slot0` 为 `unknown`。
+- `direct` 表示走直出路径，`drew` 表示驱动判定本帧有绘制，`black` 表示执行了空图层清黑。要判断显示时长和白闪，仍须核对锁存记录和同一时段的画面。
 
 ## 10. 长录屏
 

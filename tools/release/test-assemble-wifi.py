@@ -43,6 +43,38 @@ class AssembleWifiTest(unittest.TestCase):
         self.assertEqual(self.address.read_text(), self.example + "\n")
         self.assertEqual(self.address.stat().st_mode & 0o777, 0o600)
 
+    def test_export_falls_back_to_su_when_unprivileged_fails_or_masks(self):
+        good = subprocess.CompletedProcess([], 0, stdout=f"Permanent address: {self.example.upper()}\n".encode())
+        for first in [
+            subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"Cannot get permanent address: Operation not permitted\n"),
+            subprocess.CompletedProcess([], 0, stdout=b"Permanent address: 00:00:00:00:00:00\n"),
+            subprocess.CompletedProcess([], 0, stdout=b""),
+        ]:
+            with self.subTest(first_rc=first.returncode, first_out=first.stdout):
+                if self.address.exists():
+                    self.address.unlink()
+                with patch.object(assemble.subprocess, "run", side_effect=[first, good]) as adb:
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
+                        assemble.export_wifi_mac(self.serial, self.address)
+                self.assertEqual(adb.call_count, 2)
+                self.assertEqual(adb.call_args_list[0].args[0],
+                                 ["adb", "-s", self.serial, "shell", "ethtool", "-P", "wlan0"])
+                self.assertEqual(adb.call_args_list[1].args[0],
+                                 ["adb", "-s", self.serial, "shell", "su -c 'ethtool -P wlan0'"])
+                self.assertNotIn(self.example, output.getvalue())
+                self.assertNotIn(self.serial, output.getvalue())
+                self.assertEqual(self.address.read_text(), self.example + "\n")
+                self.assertEqual(self.address.stat().st_mode & 0o777, 0o600)
+
+    def test_export_timeout_on_su_fallback_preserves_existing_file(self):
+        self.address.write_text("original")
+        denied = subprocess.CompletedProcess([], 1, stdout=b"", stderr=self.serial.encode())
+        with patch.object(assemble.subprocess, "run", side_effect=[denied, subprocess.TimeoutExpired("adb", 20)]):
+            with self.assertRaises(SystemExit) as error:
+                assemble.export_wifi_mac(self.serial, self.address)
+        self.assertNotIn(self.serial, str(error.exception))
+        self.assertEqual(self.address.read_text(), "original")
+
     def test_bad_export_preserves_existing_file(self):
         self.address.write_text("original")
         one = f"Permanent address: {self.example}"
@@ -104,16 +136,18 @@ class AssembleWifiTest(unittest.TestCase):
         self.address.write_text(self.example + "\n")
         output = self.work / "out"
         args = SimpleNamespace(ipsw=self.work, modem=self.address, bluetooth=self.address, zap=self.address,
-                               iris=None, output=output, wifi_mac_file=self.address)
+                               iris=None, output=output, header_version=1, wifi_mac_file=self.address)
         empty = self.work / "empty"
         empty.mkdir()
         expected = dict(tree_sha256=assemble.localfiles.tree_digest(empty), root_sha256=assemble.localfiles.sha256(b"root"),
                         boot_sha256=assemble.localfiles.sha256(b"generic"), firmware_sha256={})
         manifest = {"requires_factory_wifi_mac": True, "root": {"entries": []}, "volume": "test",
+                    "files": {"payload/loader-shell.img": "fixture"},
                     "ios": {"dmg_bytes": dict.fromkeys(assemble.DMGS, 1)}, "expected": expected}
         def make_root(command, **kw):
             Path(command[command.index("-o") + 1]).write_bytes(b"root")
-        def seal(root, payload, image, address=None):
+        def seal(root, payload, image, address=None, **options):
+            self.assertEqual(options["header_version"], args.header_version)
             image.write_bytes(b"generic" if address is None else b"personal")
         with (patch.object(assemble, "load_release", return_value=(manifest, [])),
               patch.object(assemble, "seven_zip", return_value="7zz"), patch.object(assemble, "extract_ios"),
@@ -131,6 +165,14 @@ class AssembleWifiTest(unittest.TestCase):
             self.assertEqual(sealer.call_count, 1)
             self.assertEqual((output / "boot-ios.img").read_bytes(), b"personal")
 
+            manifest["files"] = {"payload/loader-shell-v3.img": "fixture"}
+            args.header_version = 3
+            with self.assertRaisesRegex(SystemExit, "no verified v3"):
+                assemble.build(args)
+            expected["boot_v3_sha256"] = assemble.localfiles.sha256(b"generic")
+            assemble.build(args)
+            self.assertEqual((output / "boot-ios.img").read_bytes(), b"personal")
+
     def test_build_under_umask_077_keeps_root_inode_0755_and_child_modes(self):
         apfs_dir = str(assemble.U / "tools/apfs")
         if apfs_dir not in sys.path:
@@ -142,7 +184,7 @@ class AssembleWifiTest(unittest.TestCase):
         self.address.write_text(self.example + "\n")
         output = self.work / "out"
         args = SimpleNamespace(ipsw=self.work, modem=self.address, bluetooth=self.address, zap=self.address,
-                               iris=None, output=output, wifi_mac_file=None)
+                               iris=None, output=output, header_version=1, wifi_mac_file=None)
         ref = self.work / "ref"
         ref.mkdir()
         for path in assemble.package_root.PUBLIC_DIRS[1:]:
@@ -159,6 +201,7 @@ class AssembleWifiTest(unittest.TestCase):
         (release / "root" / air.relative_to(ref)).write_bytes(air.read_bytes())
         manifest = {
             "requires_factory_wifi_mac": False,
+            "files": {"payload/loader-shell.img": "fixture"},
             "root": {"entries": assemble.localfiles.tree(ref)},
             "volume": "test",
             "ios": {"dmg_bytes": dict.fromkeys(assemble.DMGS, 1)},
@@ -176,7 +219,7 @@ class AssembleWifiTest(unittest.TestCase):
                   patch.object(assemble, "load_release", return_value=(manifest, [])),
                   patch.object(assemble, "seven_zip", return_value="7zz"), patch.object(assemble, "extract_ios"),
                   patch.object(assemble, "var_skeleton"), patch.object(assemble, "firmware", return_value={}),
-                  patch.object(assemble, "seal_boot", side_effect=lambda r, p, img, a=None: img.write_bytes(b"boot")),
+                  patch.object(assemble, "seal_boot", side_effect=lambda r, p, img, a=None, **kw: img.write_bytes(b"boot")),
                   contextlib.redirect_stdout(io.StringIO())):
                 assemble.build(args)
         finally:

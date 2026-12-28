@@ -72,3 +72,27 @@ revisiond 用 BSD flags 的比较交换给 LocalStorage 新建的每一项设置
 Safari 在前台时，面板从 22:03:55.104 到 22:04:04.633 连续 9.529 秒没有换新画面。硬件帧计数继续增加，11 次触摸正常派发。22:04:04.557，Safari 退出前台。22:04:10 整秒仍有 37 次画面切换，最长间隔约 338 毫秒。记录采用设备墙钟与显示控制器时钟对齐，原始间隔按微秒时间戳相减。
 
 统一日志在 22:04:04.484 开始出现文件协调类别，随后有 FileProvider 和系统卡顿检测类别。Safari 的 Downloads 类别从 22:04:05.172 开始出现。相关消息正文无法解码，当前读数仍不能定位到文件交付或 APFS 提交。下一轮需在文件最后写入前后采集 `kern.apfs_wstats`、UFS 读写等待和前台线程状态。[两次 IPA 打开对照](2026-11-30-ro-freeze-sample-analysis.md)
+
+## 11. 12 月 26 日 Safari 下载 IPA 时的停顿（UX-03）
+
+23G90 的 `fp-b9r2` 轮次中，停顿发生在 WebKit 收完响应之后、向 Safari 交付最终 URL 之前。原始记录在本地 `docs/analysis/local/20261226-184035-safari/`，含 `oem.log`、`diagnostics/` 和 `wstats`。以下均为设备时间（UTC+8）。
+
+| 时间 | 记录 |
+|---|---|
+| 18:40:30 至 18:40:40 | `backboardd` 相邻 GPU 提交最长间隔 16.711 毫秒。 |
+| 18:41:29.407 | HTTP GET 返回 200，正文 184,773,228 字节。WebKit 记录 `Download::didFinish`，下载编号 116。 |
+| 18:41:29.999 至 18:41:37.416 | 相邻两笔 GPU 提交编号 31014、31015，相隔 7.417 秒。期间 `backboardd` 记录 10 组触摸按下和抬起。 |
+| 18:41:37.209、18:41:37.370 | 系统分别报告 SpringBoard 卡顿 1.37 秒、MobileSafari 卡顿 7.40 秒。 |
+| 18:41:38.349 至 18:41:38.353 | WebKit 为同一下载设置最终 URL。Safari 记录 `finished download`，随后导入报 POSIX 2。此错误晚于恢复提交。 |
+
+截至首次采集，数据卷本次挂载后最长一次提交为 83 毫秒，最长一次等待数据写入为 138 毫秒，提交失败和 UFS 原生写错误均为 0。这些计数不覆盖整个文件复制过程。按[数据卷克隆实现](2026-11-16-apfs-write-path.md#51-克隆大文件时其他进程的等待)，复制期间其他进程可能等待卷锁。本次缺少停顿时的线程栈和锁计时，仍需核对下载收尾时的文件操作。后续[从「文件」打开 IPA](2026-11-30-ro-freeze-sample-analysis.md#7-12-月-26-日从文件打开-ipa)能再次读到安装包。
+
+### 11.1 根因复核（2026-12-28）
+
+反汇编 23G90 `com.apple.DocumentManagerCore.Downloads` 确认：`-[DLDocumentDownloads replacePlaceholder:withFinalFileURL:completionHandler:]`（`0x1000012cc`）在收尾阶段调用 `replaceContentsOfFile:withFile:completion:`（`0x100001cc0`），先在目标 APFS 卷建立临时目录，再以 `-[NSFileManager copyItemAtURL:toURL:error:]`（`0x100001e38`，APFS 下经 `copyfile` 走 `clonefile(2)`）复制 `WebKit.Networking` 下载完成的临时文件，最后经协调写入调用 `replaceItemAtURL:withItemAtURL:...`（`0x10000218c`）替换占位项。
+
+- `fp-b9r2` 同目录 `psio`（18:44 采样）显示：`com.apple.WebKit.Networking`（PID 407）磁盘写 `183,070,720` 字节、逻辑写 `185,863,000` 字节；`com.apple.DocumentManagerCore.Downloads`（PID 456）磁盘读 `196,542,464` 字节、磁盘写 `188,145,664` 字节且逻辑写为 `0`。
+- 同轮 `psio1845`/`psio1850` 中 `TrollStore` 经 `clonefile(2)` 复制 1 次写 `184,774,656` 字节、3 次写 `554,323,968` 字节，逻辑写同样为 `0`，符合内核内部块拷贝特征。
+- `fp-b9r2` 采集于 2026-12-26 18:40～18:52（UTC+8），早于 [S35 共享 extent 写时复制克隆](2026-11-16-apfs-write-path.md#52-共享-extent-和写时复制2026-12-26)合入时间（`175179f7`，同日 23:47）。当时 `apfs_wclone.inc` 在卷排他写锁 `apfs_lock_exclusive(am)` 内逐块复制全部 185 MB 数据，阻塞 `MobileSafari`（7.40 秒）、`SpringBoard`（1.37 秒）与 `backboardd` 提交通路（7.417 秒）。
+
+核查现行内核 `apfs_vnop_clonefile()`（`apfs_vnops_dir.inc:342-406`）确认，源文件脏页刷写 `apfs_wpush_vnode()` 在卷排他锁外执行（仅持单文件共享 `fn->an_rwlock`），进锁后只做在途写排空与 O(extent) 级元数据共享，无需额外修改内核 APFS 代码；下一步在含 S35 内核的真机上复测约 185 MB 与 685 MB 文件下载收尾时延即可闭环。

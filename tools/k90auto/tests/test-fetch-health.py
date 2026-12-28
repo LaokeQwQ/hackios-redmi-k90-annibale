@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -22,8 +22,10 @@ def load(name):
     return module
 
 
-fetch = load("fetch")
-health = load("health")
+# Import without the optional host transport: even direct-mode tests must stay offline.
+with patch.dict(sys.modules, {"usbmux": None}):
+    fetch = load("fetch")
+    health = load("health")
 
 
 def reply(body, status=0, error=""):
@@ -180,6 +182,9 @@ class FetchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "fetch.py").write_bytes((HERE / "fetch.py").read_bytes())
+            # Child imports are independent of the in-process transport mock.
+            (root / "usbmux.py").write_text(
+                "def select_direct_transport(): return 'fastboot', None\n", encoding="utf-8")
             (root / "rsh.py").write_text(
                 "import sys\n"
                 "if sys.argv[2] == 'outbox':\n"
@@ -193,8 +198,9 @@ class FetchTests(unittest.TestCase):
                 '{"left":"running-held","note":"\u4e2d\u6587"}', encoding="utf-8")
             device = "/tmp/\u58f0\u97f3\U0001f3b5.raw"
             target = root / "\u5bfc\u51fa \U0001f3b5.raw"
-            env = dict(os.environ, PYTHONIOENCODING="cp936", PYTHONUTF8="0", PATH="")
-            result = subprocess.run([sys.executable, "fetch.py", ".", device, str(target)],
+            env = dict(os.environ, PYTHONIOENCODING="cp936", PYTHONUTF8="0", PATH="",
+                       PYTHONPATH="", PYTHONNOUSERSITE="1")
+            result = subprocess.run([sys.executable, "-S", "fetch.py", ".", device, str(target)],
                                     cwd=root, env=env, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"unavailable: {device}", result.stderr.decode("utf-8"))
@@ -268,6 +274,74 @@ class FetchTests(unittest.TestCase):
                 for suffix in (".log", ".staged"):
                     self.assertEqual((root / (target.name + suffix)).read_bytes(), b"mine")
                 self.assertEqual(len(list(root.iterdir())), 3)
+
+    def test_direct_pull_publishes_only_complete_files(self):
+        for mode in ("complete", "empty", "short", "missing", "failed", "busy"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / "received 01.bin"
+                target.write_bytes(b"old")
+                sibling = root / ".received 01.bin.part"
+                sibling.write_bytes(b"keep")
+                mux = Mock()
+                mux.UsbmuxError = OSError
+                mux.select_direct_transport.return_value = ("usbmux", object())
+
+                occupied = []
+                payload = {"empty": b"", "short": b"ab"}.get(mode, b"abc")
+
+                def pull(path, dest):
+                    occupied.append(Path(dest).exists())
+                    if mode != "missing":
+                        Path(dest).write_bytes(payload)
+                    if mode == "failed":
+                        raise OSError("interrupted")
+                    return 0 if mode == "empty" else 3
+
+                client = mux.K90SideChannelClient.return_value
+                client.pull_file.side_effect = pull
+                busy = patch.object(Path, "replace", side_effect=OSError("busy"))
+                output = io.StringIO()
+                with patch.object(fetch, "usbmux", mux), patch.object(
+                        sys, "argv", ["fetch.py", "-", "/test", str(target)]), patch.object(
+                        subprocess, "run", side_effect=AssertionError("unexpected transport")), \
+                        (busy if mode == "busy" else contextlib.nullcontext()), \
+                        contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+                    result = fetch.main()
+                client.pull_file.assert_called_once()
+                remote, staged = client.pull_file.call_args.args
+                self.assertEqual(remote, "/test")
+                self.assertEqual(Path(staged).parent.parent.resolve(), root.resolve())
+                self.assertEqual(occupied, [False])
+                complete = mode in ("complete", "empty")
+                self.assertEqual(result, 0 if complete else 1)
+                self.assertEqual(target.read_bytes(), payload if complete else b"old")
+                self.assertEqual(sibling.read_bytes(), b"keep")
+                self.assertEqual(set(root.iterdir()), {target, sibling})
+                if complete:
+                    self.assertIn(f"bytes to {target}", output.getvalue())
+                else:
+                    self.assertNotIn("bytes to ", output.getvalue())
+
+    def test_nonobject_round_record_cannot_select_a_direct_transport(self):
+        for record in ("[]", "null"):
+            for enabled in (False, True):
+                with self.subTest(record=record, enabled=enabled), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "run").mkdir()
+                    (root / "run/reboot.json").write_text(record, encoding="utf-8")
+                    target = root / "received.bin"
+                    target.write_bytes(b"old")
+                    mux = Mock()
+                    with patch.object(fetch, "usbmux", mux if enabled else None), patch.object(
+                            sys, "argv", ["fetch.py", tmp, "/test", str(target)]), patch.object(
+                            fetch, "rsh", return_value=reply("", status=1)) as relay, patch.object(
+                            subprocess, "run", side_effect=AssertionError("unexpected transport")), \
+                            contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(fetch.main(), 1)
+                    mux.select_direct_transport.assert_not_called()
+                    self.assertTrue(all(call.args[1] == "cat" for call in relay.call_args_list))
+                    self.assertEqual(target.read_bytes(), b"old")
 
     def test_empty_file_is_valid(self):
         status, data, partial, output, calls = self.invoke([reply("cat end 0 next 0\n")])

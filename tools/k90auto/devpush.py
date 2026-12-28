@@ -40,6 +40,13 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+try:
+    import usbmux  # noqa: E402
+except ImportError:
+    usbmux = None  # noqa: E402
+
 PIECE = 15 << 20      # below the kernel's 16 MB inbox (LOADER_INBOX_SIZE in loader_return.c)
 CMD_LIMIT = 119       # bytes of one "oem sh" command (AGENTS.md section 5)
 UNTAR_WAIT = 300      # seconds for "untar" to report: it reads the archive and writes the tree once
@@ -77,6 +84,21 @@ def channel(round_dir):
     except (OSError, ValueError, AttributeError):
         return None
     return "direct" if left == "running-held" else None
+
+
+def _usbmux_direct_device(round_dir):
+    """Return K90Device when ROUND_DIR is direct and usbmux side-channel is active."""
+    if usbmux is None or channel(round_dir) != "direct":
+        return None
+    mode = os.environ.get("K90_TRANSPORT", "auto").strip().lower()
+    if mode == "fastboot":
+        return None
+    dev = usbmux.discover_with_retry(timeout=1.0, retry_budget=2.0)
+    if dev is None:
+        return None
+    if mode == "usbmux":
+        return dev
+    return None if usbmux.xnuloader_fastboot_present() else dev
 
 
 def push(round_dir, data):
@@ -163,6 +185,9 @@ def push_tree(round_dir, local_root, remote_root, files, force, temp, tag, *, so
     if not files or any(size <= 0 for _, size in files):
         print(f"{tag}: per-file transfer requires non-empty files")
         return False
+    if any(PurePosixPath(remote_root, rel) == PurePosixPath(temp) for rel, _ in files):
+        print(f"{tag}: staging path conflicts with a destination")
+        return False
     sources = {} if sources is None else sources
     try:
         for rel, size in files:
@@ -191,6 +216,8 @@ def _push_files(round_dir, local_root, remote_root, files, force, temp, tag, sou
               f"{(made.stdout + made.stderr)[-300:]}")
         return False
 
+    mux_dev = _usbmux_direct_device(round_dir)
+    client = usbmux.K90SideChannelClient(device=mux_dev) if mux_dev is not None else None
     done = skipped = 0
     started = time.monotonic()
     for rel, size in files:
@@ -198,36 +225,53 @@ def _push_files(round_dir, local_root, remote_root, files, force, temp, tag, sou
             skipped += 1
             continue
         remote = f"{remote_root}/{rel}"
-        print(f"{tag}: {rel} ({size / 1e6:.1f} MB, {(size + PIECE - 1) // PIECE} piece(s))")
         path = Path(local_root) / rel
-        with path.open("rb") as source:
-            track_source(sources, path, source)
-            for at in range(0, size, PIECE):
-                piece = read_piece(source, size - at)
+        if client is not None:
+            print(f"{tag}: {rel} ({size / 1e6:.1f} MB, usbmux)")
+            try:
+                # Publish only after reading the expected source to completion.
+                with path.open("rb") as source:
+                    st = track_source(sources, path, source)
+                    client.push_stream(source, temp, mode=0o755 if st.st_mode & 0o111 else 0o644)
+                    if source.tell() != size:
+                        raise OSError(f"short transfer: expected {size} bytes, sent {source.tell()}")
+                    track_source(sources, path, source)
+                track_source(sources, path)
+            except Exception as exc:
+                print(f"{tag}: usbmux push to {remote} failed: {exc}")
+                rsh(round_dir, "rm", temp)
+                return False
+        else:
+            print(f"{tag}: {rel} ({size / 1e6:.1f} MB, {(size + PIECE - 1) // PIECE} piece(s))")
+            with path.open("rb") as source:
                 track_source(sources, path, source)
-                if at == 0:
-                    # Offset writes preserve the tail of an older, longer file.
-                    # Keep the offset form (0644), not whole-file pull (0755).
-                    removed = rsh(round_dir, "rm", temp)
-                    missing = (removed.returncode == 1 and
-                               removed.stdout.strip() == f"rm {temp}: No such file or directory")
-                    if removed.returncode and not missing:
-                        print(f"{tag}: cannot clear {temp} (rsh exit {removed.returncode}): "
-                              f"{(removed.stdout + removed.stderr)[-300:]}")
+                for at in range(0, size, PIECE):
+                    piece = read_piece(source, size - at)
+                    track_source(sources, path, source)
+                    if at == 0:
+                        # Offset writes preserve the tail of an older, longer file.
+                        # Keep the offset form (0644), not whole-file pull (0755).
+                        removed = rsh(round_dir, "rm", temp)
+                        missing = (removed.returncode == 1 and
+                                   removed.stdout.strip() == f"rm {temp}: No such file or directory")
+                        if removed.returncode and not missing:
+                            print(f"{tag}: cannot clear {temp} (rsh exit {removed.returncode}): "
+                                  f"{(removed.stdout + removed.stderr)[-300:]}")
+                            return False
+                    if not push(round_dir, piece):
+                        print(f"{tag}: the piece at {at} of {rel} did not reach the phone")
                         return False
-                if not push(round_dir, piece):
-                    print(f"{tag}: the piece at {at} of {rel} did not reach the phone")
-                    return False
-                reply = rsh(round_dir, "pull", temp, str(at))
-                answer = reply.stdout
-                # the pull line names byte count, path and offset, success or not; a failure appends ": <error>"
-                written = f"{len(piece)} bytes to {temp} at {at}"
-                if reply.returncode or not any(line.endswith(" " + written) for line in answer.splitlines()):
-                    print(f"{tag}: the phone did not write the piece at {at} of {rel}:\n{answer[-300:]}")
-                    return False
-        track_source(sources, path)
+                    reply = rsh(round_dir, "pull", temp, str(at))
+                    answer = reply.stdout
+                    # the pull line names byte count, path and offset, success or not; a failure appends ": <error>"
+                    written = f"{len(piece)} bytes to {temp} at {at}"
+                    if reply.returncode or not any(line.endswith(" " + written) for line in answer.splitlines()):
+                        print(f"{tag}: the phone did not write the piece at {at} of {rel}:\n{answer[-300:]}")
+                        return False
+            track_source(sources, path)
         moved = rsh(round_dir, "mv", temp, remote)
         if moved.returncode:
+            rsh(round_dir, "rm", temp)
             print(f"{tag}: move to {remote} failed (rsh exit {moved.returncode}):\n"
                   f"{(moved.stdout + moved.stderr)[-300:]}")
             return False
@@ -302,50 +346,72 @@ def push_archive(round_dir, local_root, remote_root, entries, owner, temp, tag, 
     if path_problem(remote_root) or path_problem(temp):
         print(f"{tag}: invalid command path")
         return False
+    entries = list(entries)
+    if any(PurePosixPath(remote_root, rel) == PurePosixPath(temp) for rel, _ in entries):
+        print(f"{tag}: archive path conflicts with a destination")
+        return False
     sources = {} if sources is None else sources
     with tempfile.TemporaryFile() as archive:
         counts = build_archive(local_root, entries, owner, archive, tag, sources=sources)
         if counts is None:
             return False
         size = archive.seek(0, os.SEEK_END)
-        widest = f"pull {temp} {(size - 1) // PIECE * PIECE}"
-        if len(widest.encode("utf-8")) > CMD_LIMIT:
-            print(f"{tag}: '{widest}' does not fit one {CMD_LIMIT}-byte oem sh command")
-            return False
-        pieces = (size + PIECE - 1) // PIECE
-        print(f"{tag}: {counts[0]} files and {counts[1]} directories, {counts[2] / 1e6:.1f} MB "
-              f"in a {size / 1e6:.1f} MB archive, {pieces} piece(s)")
-        started = time.monotonic()
-        push_seconds = pull_seconds = 0.0
-        archive.seek(0)
-        crc = 0
-        for at in range(0, size, PIECE):
-            try:
-                piece = read_piece(archive, size - at)
-            except OSError as error:
-                print(f"{tag}: cannot read archive at {at}: {error}")
-                if at:
-                    rsh(round_dir, "rm", temp)
-                return False
-            crc = zlib.crc32(piece, crc)
+        mux_dev = _usbmux_direct_device(round_dir)
+        if mux_dev is not None:
+            print(f"{tag}: {counts[0]} files and {counts[1]} directories, {counts[2] / 1e6:.1f} MB "
+                  f"in a {size / 1e6:.1f} MB archive (usbmux)")
+            started = time.monotonic()
+            archive.seek(0)
             push_start = time.monotonic()
-            if not push(round_dir, piece):
-                print(f"{tag}: the piece at {at} of the archive did not reach the phone")
+            try:
+                crc = usbmux.K90SideChannelClient(device=mux_dev).push_stream(archive, temp, mode=0o644)
+                if archive.tell() != size:
+                    raise OSError(f"short archive: expected {size} bytes, sent {archive.tell()}")
+            except Exception as exc:
+                print(f"{tag}: usbmux archive push failed: {exc}")
                 rsh(round_dir, "rm", temp)
                 return False
-            push_seconds += time.monotonic() - push_start
-            # "pull TEMP" answers "... N bytes to TEMP", "pull TEMP AT" "... N bytes to TEMP at AT";
-            # a failed write appends ": <error>" or names only the path
-            words = ("pull", temp) if at == 0 else ("pull", temp, str(at))
-            written = f" {len(piece)} bytes to {temp}" + ("" if at == 0 else f" at {at}")
-            pull_start = time.monotonic()
-            reply = rsh(round_dir, *words)
-            pull_seconds += time.monotonic() - pull_start
-            answer = reply.stdout
-            if reply.returncode or not any(line.endswith(written) for line in answer.splitlines()):
-                print(f"{tag}: the phone did not write the piece at {at} of the archive:\n{answer[-300:]}")
-                rsh(round_dir, "rm", temp)
+            push_seconds = time.monotonic() - push_start
+            pull_seconds = 0.0
+        else:
+            widest = f"pull {temp} {(size - 1) // PIECE * PIECE}"
+            if len(widest.encode("utf-8")) > CMD_LIMIT:
+                print(f"{tag}: '{widest}' does not fit one {CMD_LIMIT}-byte oem sh command")
                 return False
+            pieces = (size + PIECE - 1) // PIECE
+            print(f"{tag}: {counts[0]} files and {counts[1]} directories, {counts[2] / 1e6:.1f} MB "
+                  f"in a {size / 1e6:.1f} MB archive, {pieces} piece(s)")
+            started = time.monotonic()
+            push_seconds = pull_seconds = 0.0
+            archive.seek(0)
+            crc = 0
+            for at in range(0, size, PIECE):
+                try:
+                    piece = read_piece(archive, size - at)
+                except OSError as error:
+                    print(f"{tag}: cannot read archive at {at}: {error}")
+                    if at:
+                        rsh(round_dir, "rm", temp)
+                    return False
+                crc = zlib.crc32(piece, crc)
+                push_start = time.monotonic()
+                if not push(round_dir, piece):
+                    print(f"{tag}: the piece at {at} of the archive did not reach the phone")
+                    rsh(round_dir, "rm", temp)
+                    return False
+                push_seconds += time.monotonic() - push_start
+                # "pull TEMP" answers "... N bytes to TEMP", "pull TEMP AT" "... N bytes to TEMP at AT";
+                # a failed write appends ": <error>" or names only the path
+                words = ("pull", temp) if at == 0 else ("pull", temp, str(at))
+                written = f" {len(piece)} bytes to {temp}" + ("" if at == 0 else f" at {at}")
+                pull_start = time.monotonic()
+                reply = rsh(round_dir, *words)
+                pull_seconds += time.monotonic() - pull_start
+                answer = reply.stdout
+                if reply.returncode or not any(line.endswith(written) for line in answer.splitlines()):
+                    print(f"{tag}: the phone did not write the piece at {at} of the archive:\n{answer[-300:]}")
+                    rsh(round_dir, "rm", temp)
+                    return False
         try:
             check_sources(sources)
         except OSError as error:

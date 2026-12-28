@@ -90,6 +90,72 @@ QuartzCore 的窗口服务始终持有 3 个画面缓冲，复用前调用 `IOMo
 
 稳定段指触摸落下 160 ms 之后，画面开始跟随手指的部分。剩余的双倍刷新集中在约 1.28 s 一次、每次约 15 ms 的内存变慢窗口，见 §8。
 
+### 6.1 直读转为复制时的映射寿命（2026-12-26）
+
+[#63](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/63) 报告亮屏时画面全黑，触摸或按音量键后恢复，期间截图正常。报告写的内核为 `76c1a8d0`，v0.3.5 发布内核为 `7e4c7dcd`。两版的直读回退逻辑相同。拔线后复位另见 [P33 原始记录](../plan/2026-12-25-ir-remote-app-design.md#71-待查测试期间的黑屏与重启)。
+
+[宿主回放](../../hackios-xnu-kernel/tools/tests/test-fb-direct.py)让一帧在屏幕上停留超过 1 秒，再交给驱动一帧由客户端提供内存的 IOSurface。新帧无法直读，旧版 `fbd_show()` 在提交复制帧之前清掉了当前画面的引用。`fbd_trim()` 随即撤掉映射，按显示控制器源地址查询页表失败。
+
+修订后，只有 [flip_present()](../../hackios-xnu-kernel/xnu/files/iokit/Kernel/MiniFramebufferFlip.inc) 确定有新内容要提交时才退出直读。未绘制时保留原画面，切换期间保留上一帧映射。宿主回放已核对这两种状态和后续回收。
+
+🔍 尚未在黑屏现场观测到对应的 SMMU 故障。启用性能浮层时，[showDirect()](../../hackios-xnu-kernel/xnu/files/iokit/Kernel/MiniFramebufferPacing.inc) 跳过直读。P33 熄屏后崩溃时启用了性能浮层，该次复位仍需单独定位。
+
+### 6.2 亮屏静止和熄屏时停刷（2026-12-26）
+
+`CTL_FLUSH` 清零只说明显示控制器已接收换帧配置。命令 DMA 空闲时，DSI 仍可能在传输像素。[停刷前后的实测](2026-12-01-rca-p9-sleep-wake-chain.md#101-短暂停刷)记录了两种状态。SM8750 使用厂商的 `SEQ2` 顺序，项目另有[休眠前确认传输结束的要求](../plan/2026-12-21-power-sleep-usb-design.md#54-锁取消与亮屏竞态)。
+
+[宿主测试](../../hackios-xnu-kernel/tools/tests/test-frame-latch.py)用寄存器模型回放了两种情况。
+
+- 熄屏时只有 `MDP_BUSY` 置位。旧版仍调用面板休眠。修订后先屏蔽外部 TE 触发，遇到在途传输就恢复 TE 并返回 `EBUSY`。原关屏回调重试成功后才进入休眠。
+- 亮屏静止时模拟停刷写入后才读到 `MDP_BUSY`。驱动恢复原配置，保留下一次停刷机会。空闲时重试成功，下一帧恢复自动刷新。
+
+🔍 [#62](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/62) 的崩溃原因文字缺失。[GPU 空闲降频](../../hackios-xnu-kernel/xnu/files/iokit/Kernel/AnnibaleGPU.cpp)和[正常提交](../../hackios-xnu-kernel/xnu/files/iokit/Kernel/AnnibaleGPUSubmit.inc)都持有 `gGPULock`，未找到两者同时改写 GPU 休眠请求的路径。仍需保留下一次复位的 panic 原文。
+
+### 6.3 P33 诊断载荷与验收
+
+本批以 `9c4ad31d` 为基线，隔离构建时只加入显示和[麦克风修改](2026-12-01-rca-p13-baseband-sahara-sbl.md#928-连续来电与麦克风关闭2026-12-26)。启动卷和辅助盘与 `fp-b12r2` 相同。37 项相关宿主测试成功。以下轮次保留直读和面板省电默认值，关闭性能浮层与高频跟踪。每 5 秒保存一次现场会唤醒处理器，功耗不与日常载荷比较。
+
+#### 插线锁屏和唤醒
+
+`p33b-live1` 的内核 SHA-256 前缀为 `ad7c1f88f99c`，实际上传载荷为 `d491ecb43595`。诊断版本分别计数停刷前后的忙状态。至第三次唤醒后再次熄屏，驱动在停刷前遇到在途传输 34 次，写入后才检测到像素传输的次数为 0。忙状态在真机上确实出现，尚未确认与黑屏的因果关系。
+
+| 熄屏时长 | 唤醒动作 | Sleep Out 到 Display On 的日志间隔 |
+|---:|---|---:|
+| 265.36 秒 | 模拟侧键 | 122.8 ms |
+| 37.05 秒 | 模拟侧键 | 124.3 ms |
+| 19.48 秒 | 模拟轻点 | 123.1 ms |
+
+三次均恢复亮度和送帧，最后一次有 `received tapToWake`，无新增侧键事件。SpringBoard 和 backboardd 的 PID 保持不变，未新增 SpringBoard 崩溃报告。这里测量的是驱动日志间隔，实际面板画面仍需观察。
+
+首次手动解锁后，累计停刷 79 次、降到 60 Hz 共 5 次。大核连续两个 30 秒窗口的峰值超过 78 °C，最高 96.5 °C。该窗口有 4 个热限采样，共 110 ms。已停止交互并熄屏，随后 CPU 两簇均读到 36.4 °C，电池 33 °C。后续诊断单独用 `cpufreq_mhz=2500` 限制上限。
+
+同一启动中，熄屏后停止充电输入，令 USB 控制器休眠 90 秒。前后两次状态读取相隔 98.095 秒，整片睡眠计数从 0 增至 1451，面板帧计数保持 20342。恢复 USB 后系统进程 PID 未变，充电输入已恢复。线缆始终连接，尚未覆盖拔插引起的供电变化。
+
+#### 限频对照与停刷时序
+
+第二轮 `p33b-cap2` 沿用首轮内核，只加 CPU 上限。第三轮 `p33c-cap3` 只改 ADSP 释放回复判定。两簇的频率上限分别为 2400 和 2438 MHz。两轮均进入桌面，电话 App 非拨号启动后可返回主屏。
+
+| 轮次 | 内核 SHA-256 前缀 | 实际上传载荷 SHA-256 前缀 | 观测结果 |
+|---|---|---|---|
+| `p33b-cap2` | `ad7c1f88f99c` | `1cd6557ff210` | 第二次麦克风测试后，累计停刷 864 次，降频 8 次 |
+| `p33c-cap3` | `3e38aeff0d4d` | `b74e1c2709ff` | 185.594 秒时，停刷前遇忙 964 次，停刷写入后检测到在途像素传输 3 次 |
+
+第三轮首次观测到写入后传输仍忙。105.526 秒时计数为 0，110.529 秒时为 1，驱动已再次停刷。两次面板状态均为 `0x9c`，亮度读回 922。到 115.533 秒硬件帧计数从 5152 增至 5211。这组读数确认真机会进入新增的恢复分支，未复现原报告中的持续黑屏。
+
+本地轮次材料位于 `docs/progress/evidence/k90auto/` 下各 `kernel-12377-<轮次>` 目录。第三轮的时序见 `diagnostics/mic/after-2/kernel.log` 和 `diagnostics/pre-unplug/kernel.log`。两个限频轮次共用 `kernel-12377-p33b/pack/` 下的辅助盘，结束复测且不再复用这两份载荷后可回收。
+
+#### 旧日志中的工作队列锁超时
+
+换内核前读出的 `panic.log` 在开机 265 秒报告 CPU 4 等待 CPU 1 所持的票据锁超时。计时为 3000520 个 Mach 时钟周期，按 24 MHz 折算约 125 ms。该记录与 [P33 的 246 秒复位](../plan/2026-12-25-ir-remote-app-design.md#71-待查测试期间的黑屏与重启)分开追踪。
+
+`touchid1-fp-stage1` 留存的内核（SHA-256 前缀 `60ccfc0990`）与八个返回地址的调用指令和 panic 调用点相符。计时器回调 `filt_timerexpire` 触发事件入队，`kqueue_threadreq_initiate` 进入 `workq_kern_threadreq_initiate` 后等待 `wq_lock`。旧记录缺少持锁线程的调用栈，尚不能解释 CPU 1 为何长时间没释放锁。
+
+#### 复测条件
+
+1. 拔线亮屏 30 分钟，交替滚动、静置和播放视频。黑屏时先保留面板读数与内核日志，记录视频是否仍在播放。若能连接主机，先核对内核日志中的 SMMU 故障，再在触摸或按键前读取 `kern.annibale.display_activity`，再单独将 `kern.annibale.fb_still` 设为 0，观察原画面是否恢复。该操作同时恢复自动刷新和面板刷新率，不能单独区分两者。
+2. 拔线熄屏 30 分钟，检查唤醒、亮度和触摸。复位后先提取 `/private/var/db/panic.log`。按[原轮次条件](../plan/2026-12-25-ir-remote-app-design.md#71-待查测试期间的黑屏与重启)单独对照性能浮层开启的场景。
+3. 复测期间核对停刷和降频次数，确认仍能进入省电状态。两个显示修订同在当前载荷，若现象消失，需分别验证映射与停刷时序的影响。
+
 ## 7. 整机功耗与原厂对照
 
 ### 7.1 测量方法
@@ -549,3 +615,113 @@ iPhone 17 的设备树在 `/arm-io/disp0` 上有 `supports-apt = 1`，MobileGest
 ### 17.3 截图副本
 
 loader 的截图读取内核复制的一份画面。画面以 120 帧/秒连续更新时，复制总被下一帧打断，截图会停在旧画面。这只影响截图，不影响面板显示。连续动画停止或低于 120 帧/秒后恢复。
+
+## 18. Wave 3/4 120 Hz 真机归因与 GPU／Metal 优化（2026-12-27）
+
+### 18.1 真机 A/B 基线与三类主因
+
+在 K90 真机上以 `ui-fps.py` 120 Hz 四场景对比 `pperf-r1-gov0`（`adreno8_governor=0, fb_relbuf=0, fb_overlay=1`）与 `pperf-r2a-gov1`（`adreno8_governor=1, fb_relbuf=1, fb_overlay=2`）。原始切片日志揭示了三类直接影响帧率与尾延迟的根因：
+
+- **性能浮层导致零拷贝直出回退**：`MiniFramebufferPacing.inc` 的 `showDirect()` 在 `fOverlay.enabled` 为真时返回 `false`，导致两轮 8 份采集全部回退至 CPU `showLayers()` 缩放与搬运。
+  - 实测 `tl: v` 搬运耗时（`done - shown`）：桌面中位 `3.22～4.15 ms`（p95 `5.36～5.55 ms`）、资源库中位 `4.92～5.24 ms`（p95 `11.08～11.87 ms`，最大 `27.80～28.20 ms`）、通知中心中位 `4.99～5.77 ms`、控制中心中位 `3.01～3.21 ms`（最大 `18.44 ms`）。
+  - 该开销将桌面跟手帧率压至 `107.4～107.8 fps`、资源库压至 `72.4～73.6 fps`；Wave 5 性能对照须关闭浮层（`fb_overlay=0`），浮层另行迁移至 DPU 硬件叠加平面承载。
+- **周期 `1.280 s` 的 `15～19 ms` GPU 停顿窗口**：两轮日志均已启用 `llcc=2`（32 个切片配置完成）并执行 `STOP SG_PLAY`/`STOP SG_SPEAKER`，但仍出现与基带 QMI 信号指示（`annibale-bb: qmi modem ch 1 svc 0x3 cid 1 type 4 msg 0x51`）精确同相的 `1.280 s` 周期停顿。
+  - R1 桌面全部 7 次 `tl: f >= 9 ms` 落在 `t mod 1280 ms ∈ [190, 210] ms`（同轮 QMI 指示在 `190～192 ms`）；R2A 资源库 9 次中有 6 次、控制中心 12 次中有 8 次落在 `t mod 1280 ms ∈ [495, 519] ms`（同轮 QMI 指示在 `496～498 ms`）。
+  - 停顿期间 CPU 侧触摸轮询（4 ms 间隔，69～257 µs）与显示锁存保持正常，仅 GPU 侧 EOP 推进暂停约 `15～19 ms`，对应基带 DRX 唤醒窗口与内存／子系统路径交互，需基带与电源侧后续专项排查。
+- **GPU 调频持锁排空与 Metal 管线热路径日志**：`adreno8_speed_apply()` 在升频、旧模式主动降频及 `adreno8_speed_idle_tick()` 降频时持有 `gGPULock` 调用长达 `20 ms` 的 `adreno8_context_drained()`，阻塞 `MiniIOSurfaceDrawn()` 与 `kMsmWaitFence`；日志中 `fence 4670/5651/6171/35680/37566` 在新提交释放 `gGPULock` 后 `9～111 µs` 即返回。
+  - `adreno8_speed_tick()` 仅在当前档位为 1 时才执行触摸立即提频，从 `342 MHz`（档 3）触发触摸仍需等待最多 `100 ms`，且退出带宽休眠时连续发两次同步 HFI 30 投票。
+  - 用户态 `annibalemetal` 在控制中心首帧（`swap 3789`，`58.33 ms`）内因管线复用、顶点描述符与混合状态输出 36 行同步日志，桌面采集内 `cameracaptured`/`iconservicesagent` 因无条件递归转储 `stitch:` 属性图输出逾 2,900 行日志。
+
+### 18.2 改动内容与验证
+
+针对归属 GPU 与 Metal 驱动的根因，Wave 5 落地以下收敛改动（不新增启动参数与 sysctl，保留全部温控与电池上限）：
+
+- **无锁预排空与调频收敛**：新增 `adreno8_context_pending_fence()`、`adreno8_speed_prepare()` 与 `annibale_gpu_speed_prepare()`。`AnnibaleGPUUserClient::submit()` 在命令校验前若存在待执行的非主动降频切档，先通过释放 `gGPULock` 的 `gpuWait()` 等待在途栅栏（最多 `20 ms`），避免持锁排空阻塞显示与栅栏等待线程，切档阶段持锁排空上限收紧至 `500 µs`；触摸／交互立即提频放宽至当前档位低于目标档位（同时尊重温控与电池上限）；退出 `adreno8_bus_resting` 时将恢复带宽与升频合并为单次 HFI 30 投票；旧模式主动降频与空闲非温控降频统一使用 `500 µs` 排空。
+- **Metal 管线热路径日志按开关收敛**：将 `annibalemetal_stitch.inc` 的 `rw_stitch_dump_begin()` 递归属性图转储，以及 `annibalemetal_device.inc` 的顶点描述符摘要、管线复用行（`reused`）和混合配置摘要收敛至 `ANNIBALE_METAL_LOG_VERBOSE=1`；新编译（`ok`）与拒绝（`refused`）日志保持默认输出以兼容既有故障归因工具。
+- **验证状态**：`run-host-tests.py` 17 项 GPU 与 Metal 宿主测试（ASan+UBSan，含 `adreno8-governor`、`adreno8-hfi` 变异、`annibale-gpu-dispatch` 无锁预排空与 `metal-console-pacing`）全部成功；XNU 12377 `arm64` 对 4 个改动内核编译单元的 `clang -fsyntax-only` 以及 iPhoneOS `arm64e` 对 `annibalemetal.m` 的语法检查均通过且无新增告警。
+
+### 18.3 Wave 5 真机复测、MPSS DRX 归因与 `adreno8_ifpc=0` 修复（2026-12-27）
+
+在 K90 真机 Wave 5（内核 `2cf2dcf2`，含 `070863f5` 无锁预排空与 `d2255574` `DMA0` 硬件浮层）上完成 `modem=3`（`ov0`/`ov2`）与 `modem=0` 对照采集，并复盘 `adreno8_ifpc=0` 探针日志：
+
+- **`modem=0` 消除 100% 周期停顿并验证 120 Hz 目标达成**：`modem=3` `ov0` 仍有 21 次 `tl: f >= 13 ms`（全部结束于 `t mod 1280 ms ∈ [1048.7, 1056.5] ms`）；关闭基带（`modem=0`）后 `5,117` 次栅栏等待中 `>= 13 ms` 降至 **0 次**（最大 `9.03 ms`），桌面跟手升至 `118.7 fps`（`98.9%` 单拍、0 次 `>= 25 ms` 卡顿）、通知中心 `116.5 fps`、控制中心 `94.1 fps`、资源库上滑 `118.5 fps`（`99.4%`）。
+- **MPSS DRX 窗口同时拖慢活跃 GX 与 IFPC 恢复**：在 `modem=3` 日志中，APSS 侧 CPU 编码耗时（`tl: b -> s`）在停顿窗口内与窗口外完全一致（资源库中位 `2.83 ms` 对 `2.81 ms`）；但除空闲间隙 `> 300 µs` 进入 IFPC 的提交外，前序栅栏尚未退休即入队的零空闲活跃提交（`ov0/desktop 10718` `8.87 ms` 对常态 `3.11 ms`、`ov0/nc 15267+15268` `15.99 ms` 对常态 `6.39 ms`、`ov2/cc 25442+25443` `7.89 ms` 对紧邻同量级提交 `1.43 ms`）在 `[1033, 1053] ms` 内同样明显拉长。
+- **`adreno8_ifpc=0` 闲置断电根因与修复**：Wave 5 Round 3A（`adreno8_ifpc=0`）在 `idle GPU speed 660 -> 160 MHz` 后触发 `GPU power, HFI or translation check failed; OOB requested=1 acknowledged=1`。
+  - 根因是 `adreno8_speed_idle_tick()` 与 `adreno8_unit_sleep()` 未检查 `adreno8_gpu8_ifpc`，在 `OOB_GPU` 持续持有时仍下发 `GPU rest`（DDR 带宽归零）并令 RSCC 休眠，撤回 GMU 持有的 GX 电源投票导致后续 `gpu_accessible()` 读取 `GMU_PWR_CLK_STATUS` 失败。
+  - Wave 5B 已在 `adreno8_gmu.c` 与 `adreno8_hfi_speed.inc` 跳过 `!adreno8_gpu8_ifpc` 时的总线休眠与 RSCC 休眠，并在 `adreno8_gpu.c` `gpu_status_ok()` 失败路径输出 `GMU_PWR_CLK_STATUS` 等状态位。
+- **Wave 5B 单变量真机隔离探针**：修复 `adreno8_ifpc=0` 后可在 `modem=3` 下依次运行两组单变量 30 秒采集：（1）`adreno8_ifpc=0` 区分 IFPC GX 恢复与活跃 GX 硬件／总线受限；（2）`llcc=1`（写入全部 32 条切片表以避免 `llcc=0` 触发 MPSS `servreg` 超时，但关闭 `GPU`/`GPUHTW` 切片）区分 LLCC 切片竞争与 RPMh／电源轨或总线仲裁。
+
+### 18.4 Wave 6A 四路真机隔离与 `adreno8`／GEMNOC 根因审计（2026-12-27）
+
+在 K90 真机（内核 `dc35de99`，统一 `fb_overlay=0` 与 `ui-fps.py` 四场景）上完成四路单变量隔离，`1.280 s` 周期 GPU 停顿的归因收敛如下：
+
+| 轮次与变量 | `tl: f` 总数 | `>= 13 ms` | `>= 16 ms` | 最大耗时 | 相位特征与结论 |
+|---|---:|---:|---:|---:|---|
+| `reuse-w5-r1b`（`modem=3, llcc=2, ifpc=1`） | 4,453 | 21 | 13 | 19.95 ms | `21/21` 锁在 `t mod 1280 ms ∈ [1048.7, 1056.5] ms` |
+| `reuse-w5b-r2`（`modem=3, adreno8_ifpc=0`） | 5,066 | 35 | 15 | 19.68 ms | GX 经 `OOB_GPU` 常开仍锁在 `mod 1280 ms ∈ [1266, 1278] ms`，排除 IFPC 恢复 |
+| `reuse-w6-llcc1`（`modem=3, llcc=1`） | 5,249 | 22 | 14 | 19.3 ms（周期内） | `GPU`/`GPUHTW` 切片关闭（`on: 0`）仍 `20/22` 锁在 `mod 1280 ms ∈ [752.5, 759.0] ms`，排除 GPU LLCC 竞争 |
+| `reuse-w6-lpm`（`modem=3` + 飞行模式 `DMS LPM=1`） | 5,325 | 0 | 0 | 11.85 ms | 切换飞行模式后（`t >= 180.57 s`）周期停顿归零，证实根因在活跃 MPSS 射频／DRX 寻呼唤醒 |
+
+对照 `hackios-xnu-kernel` 驱动代码、`docs/analysis/data/annibale.dts.gz`、K90 `aop_map.elf`、上游 `OnePlusOSS` SM8750 `graphics-kernel`（`d50b305f7da9`）与 `MiCode` `drivers/interconnect/qcom/{sun.c,icc-rpmh.c,qnoc-qos.c}`（`f66f8c8bcbe3`），完成三项静态审计：
+
+- **GMU HFI 特性、BCL／CLX／ACD 与寄存器一致性**：`adreno8_hwsched.c` 开启的 5 项特性（`HFI_FEATURE_IFPC (9)`、`HWSCHED (1)`、`KPROF (16)`、`PREEMPTION (2)`、`AQE (29)`）与 `gen8_0_1` 定义对齐，省略项仅限降频限流（`ACD`/`BCL`/`CLX`）、`LPAC`、`HW_FENCE` 与诊断项。
+  - `adreno8_cx.c` 经 `SCM 0x42002801` 仅传入 `0x9`（`GPU_ALWAYS_EN_REQ | GPU_TSENSE_EN_REQ`），未请求 `GPU_BCL_EN_REQ` 或 `GPU_CLX_EN_REQ`；`gen8_0_0_gbif_cx_regs` 6 项、`GEN8_UCHE_GBIF_GX_CONFIG (0x010240e0)` 与 `GEN8_RBBM_GBIF_CLIENT_QOS_CNTL (0x22122212)` 与原厂逐字一致。
+  - 电源轨层面 `VDD_GFX`／`VDD_GFX_MXC`（`V8D`）与 `VDD_MODEM`（`V8G`）物理分立，五轮真机中电池始终在 `4347～4469 mV`、`25.4～39.5 °C`，且 `34/42` 次停顿期间 APSS `MC0`/`SH0` 保持 `4224 MHz` 无额外 RPMh 投票，排除了温控、PMIC BCL 欠压与 APSS DDR 投票冲突。
+- **DDR／NoC BCM（`ACV`/`AB`）与 GEMNOC QoS 差异**：
+  - `adreno8_cx.c` 的 `adreno8_bcms[]`（`SH0`/`MC0`/`ACV`）与 `CN0` 对齐原厂，但 `ACV`（`1 << 2`）仅在 `bw >= 10,687,500 KB/s`（`bus >= 7`，即 GPU `>= 734 MHz`）才置位；默认触摸档 `adreno8_touch_speed=6`（`525 MHz`，`bus = 4`）与 `annibale_ddr.c` 均投 `ACV = 0`，且 HLOS 在开机时撤回了 `ACV` 票。
+  - 原厂 `annibale.dts.gz` 的 `gem_noc`（`0x24100000`）未设 `qcom,skip-qos`，`qnoc-sun` 在探测阶段写入 `QOSGEN_MAINCTL_LO (+0x8)`，含 `qnm_gpu_qos`（`0x24131008`/`0x241b1008`：`prio=0, urg_fwd=1, prio_fwd_disable=1`）与 `alm_gpu_tcu_qos`（`0x2423d008`：`prio=1, urg_fwd=0, prio_fwd_disable=1`），当前 XNU 未映射或编程该区间。
+- **中断、SMMU 与零重编 Wave 6B 真机分阶段探针**：`AnnibaleGPUWait.inc` 在 `IRQ 336` 未到达时每 `2 ms` 轮询内存 EOP，且相邻排队批次在 `15 ms` 释放墙后顺序串行退休，排除了单纯中断延迟；GPU 拥有独立 `kgsl-smmu@3da0000`，且 `llcc=1` 已排除 `GPU`/`GPUHTW` 切片。
+  - `gpu_tl=1` 记录 GMU 的 `TS_RETIRE` 时间戳。下节用 `sub`、`sop`、`eop` 分别核对提交、开始执行和执行完成。
+
+### 18.5 2026-12-27 活跃基带下的 GPU 执行时间（#54）
+
+W6B 上一轮开着飞行模式，不能检验活跃射频下的周期停顿。`reuse-w6c-drx` 使用 `9519c0dd` 和 `c52e6a6` 的内存载荷，飞行模式关闭，`modem_state=4`，`mpss_stops=0`。同次开机在桌面、资源库、通知中心和控制中心依次采样，`gpu_touch_speed` 从 6 调至 10，结束后恢复 6。
+
+`tl: R clock` 的 AO 时间比 Mach 时间快 773 µs。下表按 `(eop - 773) % 1280000` 计算周期内的结束时间。A 组通知中心缺失第一次按下事件，两组通知中心统一从倒数第 7 个完整手势开始，其余场景从第一次按下开始，均截至最后一次 `tl: Q`。
+
+| 触摸档位 | 已记录的 fence 等待 | 等待 ≥13 / ≥16 ms | GPU 执行 ≥13 / ≥16 ms | ≥13 ms 批次在周期内的结束时间 |
+|---|---:|---:|---:|---|
+| 6 | 3484 | 16 / 11 | 15 / 8 | 648.525～655.294 ms |
+| 10 | 3440 | 9 / 7 | 9 / 5 | 647.515～654.965 ms |
+
+两组都出现 `eop - sop ≥ 13 ms` 的批次，结束时间集中在 1.280 秒周期内的同一时段。第 2443 批的 `sop - sub` 为 14,485 µs，但前一批执行了 17,692 µs，两批之间只空了 4 µs。第 20242 批的间隔也只有 9 µs。部分等待来自前序批次排队。第 7903 批在 EOP 后还等待了 15,099 µs，需另查唤醒和锁等待。
+
+触摸档位改变调频下限，两组都采到过 1100 MHz。提高下限未消除周期停顿，本轮无法单独确认 ACV 的效果。下一步应在默认频率下对照同一周期的总线投票、GPU 执行和调度唤醒。
+
+**温度限制**。大核簇第 1、2、8 个 30 秒窗口分别记录 97.3、100.8、95.8°C。达到 90°C 的采样间隔累计为 458、101、6 ms，限频累计为 3308、253、2391 ms。三个窗口均有温控动作，频率回读分别失败 2、2、1 次。第 8 个窗口覆盖多个场景。实测载荷的 `jobs_effective` 中没有 `com.apple.thermalmonitord`。该轮不能用于无热限制的流畅度验收。
+
+原始记录保存在本地 `docs/progress/evidence/k90auto/reuse-w6c-drx/run/s040.log` 和 `docs/analysis/local/w6c-drx/`。对照使用 `A`、`B` 下各场景的 `pre.log` 与 `raw.log`，温度窗口 2 和 8 分别见 `A/desktop/pre.log`、`B/cc/raw.log`。 本地 `docs/analysis/local/w6c-drx/verify.py` 可重算两组时间窗。
+
+#### 18.5.1 长等待、触摸与锁存的离线复核
+
+配对窗口内有 25 次等待达到 13 ms。8 次是当前批次执行达到 13 ms，15 次在等执行达到 13 ms 的前序批次，另两次由多个较短批次累积而成。24 个长批次中，21 个从 GMU 提交到开始执行仅用 1～8 µs。下一步应优先核对执行期间的 GPU 频率和总线投票。现有记录不足以区分 GPU 降频、内存访问变慢和总线仲裁。
+
+| 触摸档位 | 等待当前 / 前序长批次 | EOP 后最长等待 | 提交时距上次触摸至少 300 ms 的长批次 | 长批次内有 CPU 调频记录 | 最大锁存间隔为 2 拍 / 3 拍 / 未知的批次数 |
+|---|---:|---:|---:|---:|---:|
+| 6 | 3 / 12 | 434 µs | 5 / 15 | 9 / 15 | 7 / 7 / 1 |
+| 10 | 5 / 3 | 250 µs | 6 / 9 | 9 / 9 | 3 / 6 / 0 |
+
+**等待分段**。按同一进程和线程，将 `tl: f` 与本次调用内最后一条 `tl: F` 配对，再按 fence 编号关联 `tl: R`。两组都只有 GPU 上下文 1。入口、排队、当前批次执行和 EOP 后返回四段只计落在本次等待内的时间。前序批次执行时间仅累计到当前批次 SOP，属于排队时间的一部分。缺失或重叠的前序记录记为未知，失败及无法匹配的等待单独计数。
+
+15 次等待前序长批次的排队时间为 12,570～19,283 µs，扣除前序执行后只余 2～10 µs。第 7043、21880 批分别排队 3,769、12,140 µs，自身执行 10,016、2,058 µs。多次等待可以覆盖同一个长批次，例如第 9739、9740 批都等到了第 9739 批执行完成。
+
+**锁与唤醒**。第 7903 批等待于 178,593,850 µs 结束，早于 A 组通知中心配对起点 181,158,700 µs。它的 EOP 后等待与另一次 `kMsmGemNew` 入口取锁重叠 7,903 µs。`AnnibaleGPU.cpp` 的 `tl: L` 只记录耗时至少 2 ms 的入口取锁，`AnnibaleGPUWait.inc` 的 `gpuWait()` 从中断或超时唤醒后还要重新取得 `gGPULock`。该片段缺少唤醒时刻和再次取锁的耗时，无法判断是哪一步延迟。
+
+**触摸与 CPU 调频**。`adreno8_hfi_speed.inc` 默认在触摸后 300 ms 内采用触摸档位下限。按 `tl: Q` 与此前最近的 `tl: p` 估算，两组都有长执行发生在这个时段之外。`tl: Q` 写在驱动提交之后，无法据此读取调频决策时的实际档位。`annibale_cpufreq_scmi.inc` 在 CPU 调频请求成功后写 `tl: cf`，最早一条也在对应长执行开始 1,193 µs 之后。
+
+17 个长批次内没有新触摸投递记录。其余 7 个批次内共收到 24 条 `tl: i`，内核投递到用户态读取最长 53 µs，到事件分发返回最长 1,777 µs。该时长只覆盖输入分发，手指接触到画面变化仍需另测。
+
+**同场景对照**。以 SOP 前后 50 ms 为限，按 `tl: Q` 的缓冲区数、大缓冲区数和命令字数匹配。20 个长批次可找到 82 个对照批次，执行时间分别为 13.224～18.930 ms 和 1.942～5.657 ms。三项计数只能比较提交规模，着色器负载和实际访存量未知。
+
+**面板锁存**。只取窗口内相邻的 `tl: l source ctl_flush`，要求交换编号连续，观测间隔小于 90 ms，前一硬件计数非零，按 32 位无符号数计算的差值在 1～240 之间。若锁存间隔与 GPU 执行有重叠，每批取最大的计数差。23 个长批次与 2 拍或 3 拍的锁存间隔重叠，尚不能从时间关系确定因果。A 组控制中心第 13602 批跨在交换 4308 和 4309 之间，两次观测相隔 538,370 µs，超出上限，记为未知。
+
+复算使用 [gpu-stalls.py](../../tools/k90auto/gpu-stalls.py)。通知中心省略 `--last-down 7` 可查看配对窗口前的记录，包括 A 组第 7903 批。
+
+```sh
+for group in A B; do
+    base=docs/analysis/local/w6c-drx/$group
+    python3 tools/k90auto/gpu-stalls.py "$base/desktop" "$base/applib" "$base/cc"
+    python3 tools/k90auto/gpu-stalls.py --last-down 7 "$base/nc"
+done
+python3 tools/k90auto/tests/test-gpu-stalls.py
+```

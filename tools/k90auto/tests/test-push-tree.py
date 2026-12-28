@@ -22,8 +22,9 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
@@ -249,6 +250,10 @@ class Base(unittest.TestCase):
         self.local.mkdir()
         self.phone = FakePhone()
         self.addCleanup(shutil.rmtree, self.tmp)
+        # A mocked subprocess alone does not isolate the optional USB socket client.
+        offline = patch.object(devpush, "usbmux", None)
+        offline.start()
+        self.addCleanup(offline.stop)
 
     def write(self, rel, data):
         path = self.local / rel
@@ -431,6 +436,117 @@ class HostPathTests(Base):
                 self.assertNotIn(f"{DEVICE}/a", self.phone.files)
                 self.assertFalse(any(line.startswith(("untar ", "mv "))
                                      for kind, line in self.phone.events if kind == "cmd"))
+
+
+class DirectTransferTests(Base):
+    """In-memory direct channel. No traffic, native unpacker or real device discovery."""
+    mode = ("--per-file",)
+
+    def setUp(self):
+        super().setUp()
+        mux = Mock()
+        mux.UsbmuxError = OSError
+        mux.discover_with_retry.return_value = object()
+        mux.select_direct_transport.return_value = ("usbmux", mux.discover_with_retry.return_value)
+        mux.xnuloader_fastboot_present.return_value = False
+        self.client = mux.K90SideChannelClient.return_value
+        for stub in (patch.object(devpush, "usbmux", mux), patch.dict(os.environ, K90_TRANSPORT="usbmux")):
+            stub.start()
+            self.addCleanup(stub.stop)
+        self.phone.dirs.add(DEVICE)
+        self.phone.files[f"{DEVICE}/a"] = bytearray(b"old")
+        self.write("a", b"new")
+
+    def transfer(self, scenario):
+        destinations = []
+
+        def send(stream, dest, **kwargs):
+            destinations.append(dest)
+            data = stream.read(1 if scenario == "short" else -1)
+            self.phone.files[dest] = bytearray(data)
+            if scenario == "failed":
+                raise OSError("transfer interrupted")
+            if scenario == "changed":
+                source = self.local / "a"
+                stamp = source.stat().st_mtime + 20
+                os.utime(source, (stamp, stamp))
+            return zlib.crc32(data)
+
+        self.client.push_stream.side_effect = send
+        status, output = self.invoke("--force")
+        self.assertEqual(len(destinations), 1, output)
+        self.assertNotEqual(destinations[0], f"{DEVICE}/a", output)
+        self.assertNotIn(destinations[0], self.phone.files)
+        self.assertFalse(self.phone.fastboot_calls)
+        return status, output
+
+    def test_complete_upload_renames_after_staging(self):
+        status, output = self.transfer("complete")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.on_phone("a"), b"new")
+
+    def test_unfinished_upload_preserves_previous_file(self):
+        for scenario in ("failed", "changed", "short"):
+            with self.subTest(scenario=scenario):
+                status, output = self.transfer(scenario)
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.on_phone("a"), b"old")
+                self.assertFalse(any(line.startswith("mv ") for kind, line in self.phone.events if kind == "cmd"))
+
+    def test_staging_cannot_be_an_existing_destination(self):
+        for attribute, mode in (("TEMP", ("--per-file", "--force")), ("ARCHIVE", ())):
+            for suffix in ("/a", "//./a"):
+                with self.subTest(attribute=attribute, suffix=suffix), \
+                        patch.object(push_tree, attribute, DEVICE + suffix), \
+                        patch.object(self.phone, "untar", return_value=1):
+                    status, output = self.invoke(mode=mode)
+                    self.assertEqual((status, self.calls), (1, 0), output)
+                    self.client.push_stream.assert_not_called()
+                    self.assertEqual(self.on_phone("a"), b"old")
+
+    def test_complete_archive_consumed_and_verified(self):
+        def send(stream, dest, **kwargs):
+            self.assertEqual(stream.tell(), 0)
+            self.assertEqual(dest, push_tree.ARCHIVE)
+            data = b"".join(iter(lambda: stream.read(512), b""))
+            self.phone.files[dest] = data
+            return zlib.crc32(data)
+
+        def unpack(archive, target, output):
+            self.assertEqual((archive, target), (push_tree.ARCHIVE, DEVICE))
+            data = self.phone.files.pop(archive)
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+                self.assertEqual(tar.getnames(), ["a"])
+                with tar.extractfile("a") as stream:
+                    self.phone.files[f"{target}/a"] = stream.read()
+            output.append(f"untar: 1 files, 0 directories, 3 bytes from a {len(data)}-byte "
+                          f"archive, crc32 {zlib.crc32(data):08x}, into {target}")
+            return 0
+
+        self.client.push_stream.side_effect = send
+        with patch.object(self.phone, "untar", side_effect=unpack) as unpacker:
+            status, output = self.invoke(mode=())
+        self.assertEqual(status, 0, output)
+        self.client.push_stream.assert_called_once()
+        unpacker.assert_called_once()
+        self.assertNotIn(push_tree.ARCHIVE, self.phone.files)
+        self.assertEqual(self.on_phone("a"), b"new")
+        self.assertFalse(self.phone.fastboot_calls)
+
+    def test_truncated_archive_never_reaches_unpack(self):
+        def partial(stream, dest, **kwargs):
+            data = stream.read(512)
+            self.phone.files[dest] = bytearray(data)
+            return zlib.crc32(data)
+
+        self.client.push_stream.side_effect = partial
+        with patch.object(self.phone, "untar", return_value=1) as unpack:
+            status, output = self.invoke(mode=())
+        self.client.push_stream.assert_called_once()
+        self.assertEqual(status, 1, output)
+        unpack.assert_not_called()
+        self.assertNotIn(push_tree.ARCHIVE, self.phone.files)
+        self.assertEqual(self.on_phone("a"), b"old")
 
 
 class PieceTests(Base):

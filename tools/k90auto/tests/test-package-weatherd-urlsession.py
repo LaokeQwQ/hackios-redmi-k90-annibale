@@ -54,7 +54,7 @@ def main():
         checkout = Path(temp)
         src = checkout / 'tools/k90auto'
         src.mkdir(parents=True)
-        for name in ('package.py', 'package_bluetooth.py', 'package_diagnostics.py', 'package_root.py', 'package_video.py'):
+        for name in ('air_inputs.py', 'package.py', 'package_bluetooth.py', 'package_control.py', 'package_root.py', 'package_apfs.py', 'package_diagnostics.py', 'package_jetsam.py', 'package_touchid.py', 'package_video.py'):
             shutil.copyfile(ROOT / 'tools/k90auto' / name, src / name)
         kernel = checkout / 'hackios-xnu-kernel'
         for path in ('userland', 'ios26', 'tools/apfs', 'tools/mesa'):
@@ -84,7 +84,7 @@ def main():
         package = importlib.util.module_from_spec(spec)
         sys.path.insert(0, str(src))
         # add_rest_jobs doesn't read or build APFS images.
-        with (patch.dict(sys.modules, {'apfs': Mock()}),
+        with (patch.dict(sys.modules, {'apfs': Mock(), 'mkapfs': Mock()}),
               patch.dict(os.environ, {'PYTHONDONTWRITEBYTECODE': '1'}, clear=True)):
             spec.loader.exec_module(package)
             cache, added = package.add_rest_jobs(dest, {'LaunchDaemons': {}})

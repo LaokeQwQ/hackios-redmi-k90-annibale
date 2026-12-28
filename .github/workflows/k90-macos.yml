@@ -86,6 +86,8 @@ jobs:
             hackios-xnu-kernel/tools/tests/test-annibale-receiver-route.py \
             hackios-xnu-userland/tools/tests/test-audio-recovery.py \
             hackios-xnu-userland/tools/tests/test-audio-plugin.py \
+            hackios-xnu-userland/tools/tests/test-camera-graph.py \
+            hackios-xnu-userland/tools/tests/test-camera-switch-teardown.py \
             hackios-xnu-userland/tools/tests/test-camera-device-ios26.py \
             hackios-xnu-userland/tools/tests/test-camera-isp-ae.py \
             hackios-xnu-userland/tools/tests/test-camera-isp-demosaic.py \

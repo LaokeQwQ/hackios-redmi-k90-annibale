@@ -81,7 +81,8 @@ def rejected(f, reason):
 def exercise(root, source):
     src = root / "tools/k90auto"
     src.mkdir(parents=True)
-    for name in ("package.py", "package_root.py", "package_video.py", "package_diagnostics.py"):
+    for name in ("air_inputs.py", "package.py", "package_apfs.py", "package_bluetooth.py", "package_control.py",
+                 "package_diagnostics.py", "package_jetsam.py", "package_root.py", "package_touchid.py", "package_video.py"):
         shutil.copyfile(SRC / name, src / name)
     kernel = root / "hackios-xnu-kernel"
     for name in ("userland", "ios26", "tools/apfs", "tools/mesa"):
@@ -112,7 +113,7 @@ def exercise(root, source):
             if cache_key.startswith(prefix):
                 seeded_path = dest / "LaunchDaemons" / cache_key[len(prefix):]
                 seeded_path.write_bytes(plistlib.dumps(seeded_job))
-        with patch.dict(sys.modules, {"apfs": Mock()}), patch.dict(os.environ, env, clear=True):
+        with patch.dict(sys.modules, {"apfs": Mock(), "mkapfs": Mock()}), patch.dict(os.environ, env, clear=True):
             spec = importlib.util.spec_from_file_location("package", src / "package.py")
             package = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(package)

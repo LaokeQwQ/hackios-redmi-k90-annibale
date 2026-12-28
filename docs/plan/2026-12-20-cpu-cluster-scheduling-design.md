@@ -128,3 +128,26 @@ xcrun llvm-objdump -d --disassemble-symbols=_sched_perfcontrol_thread_group_pref
 现有回归为 `python3 tools/tests/test-annibale-cpufreq.py` 和 `python3 tools/tests/test-psci-idle.py`，在内核仓库运行。新增拓扑测试应调用生产分类逻辑，覆盖同 Aff1 不同 Aff2 的核 1 与核 7。另测组创建后退出、重复通知、恢复时组消失、非 Edge 构建和无有效 P／E 的情形。
 
 真机按[运行规则](k90auto-run-protocol.md)分批执行。保留构建身份、实际 cmdline、loader 枚举、过滤后拓扑、每核 pset、online 记录和同窗 P11／P12 统计。固定供电、屏幕、起始温度、核数和工作量。分别报告双簇启动、偏好生效、实际体验收益。单次分数或注册成功均不足以关闭 P11。
+
+## 6. 2026-12-26 进展与 E 启动约束
+
+2026-12-22 起日常默认启动拓扑已切换为 `cpumask=0x3f bootcpu=5`（E 启动，4 中核 + 2 大核，配合 `annibale_cpufreq_park.inc` 动态停泊大核）。核对 XNU 12377 `osfmk/kern/sched_clutch.c` 1404 行与 6364 行，Edge 会把各线程组初始偏好设为 `sched_boot_pset`，且 `edge_config_defaults[PSET_AMP_E][PSET_AMP_P]` 默认禁止迁移与窃取。因此 E 启动启用 Edge 时，必须为非后台 bucket 显式打开 `E→P` 加权溢出，同时保持 `UT/BG` 的 `E→P` 关闭，否则大核会被困在零利用率。
+
+| 批次 | 状态 | 实测改动与边界 |
+|---|---|---|
+| D0 · 单簇基线观测 | ✅ 真机通过 | `xnu/files/bsd/dev/annibale/annibale_cpufreq_frames.inc` 在保持 `SCHED_PERFCONTROL_CALLBACKS_VERSION_7` 的前提下实现无锁、无指针持久化的 `perfctl_csw()`，经只读 `kern.annibale.sched_stats` 输出分簇统计；`12377-w2a` 真机读回 `cpus=6 rec=0x3a c0(csw=1733992 ui=33081ms bg=18217ms) c1(csw=1275228 ui=20186ms bg=6234ms)`，证实单簇停泊下仍有 23.6% 后台/工具时长落在大核 |
+| D1 · 拓扑分类与 Edge 规划 | ✅ 宿主通过 | 纯 C11 头文件 `xnu/files/osfmk/arm64/annibale_cpu_topology.h`（337 行）与 ASan/UBSan 回归 `tools/tests/test-annibale-cpu-topology.py`（170 行），覆盖第 3 节全部 5 组 P 启动排列、`cpumask=0x3f bootcpu=5` E 启动排列、同 Aff1 不同 Aff2（`0x100` 与 `0x10100`）消歧、异常拒绝，以及 E/P 启动各自的 Edge 矩阵与偏好回滚计划 |
+| D1b/D1c · 隔离双簇补丁与 D3 策略引擎 | ✅ 宿主与 10 单元 XNU 编译通过 / 🔍 待真机 D2/D3 对照 | `xnu26/patches/{71,42,106}` 与 `xnu26/build-macos.sh` 已支持缺省关闭的 `ANNIBALE_DUAL_CLUSTER=1` 隔离构建（独立 `BUILD/obj-dual`）。新增 `xnu/files/osfmk/arm64/annibale_sched_policy.h` 与 `test-annibale-sched-policy.py`，实现第 4 节单写入者线程组偏好向量（仅将普通应用 `UT`/`BG` 覆盖至 E 簇）、退出回滚、无锁 SPSC 诊断环与缺口中断迁移归因，并与 XNU 12377 `kern_types.h`/`thread_group.h`/`machine_routines.h` 做静态断言对齐；`test-annibale-dual-cluster-prep.py` 扩展覆盖 10 个核心 `osfmk` 单元双簇编译及 `sched_edge_dispatch` / `sched_edge_tg_preferred_pset_change` 宏展开校验 |
+| I5 · 前台 `.app` 冷启动有界大核提速 | ✅ 宿主与单/双簇 XNU 编译通过 / 🔍 待真机 A/B | `xnu/files/bsd/dev/annibale/annibale_launch_boost.h` 与 `annibale_cpufreq_launch.inc` 联动 `annibale_cpufreq_park.inc` 与补丁 `09`/`57`，在 `launch_boost=1` 时于前台 `.app` 冷启动 `exec` 立即唤醒大核并将主线程单线程放置至大核（单簇模式受控绑核、双簇 `__AMP__` 模式走 `thread_soft_bind_pset_id`），上限 1500 ms，子线程与 `fork` 原生不继承，到期、挂起、退出或热限前先解绑再停泊 |
+
+## 7. 桌面 120 Hz 滚动掉帧的处理器与调度侧排查（P-PERF）
+
+结合 [刷新时钟对齐与滚动功率](../analysis/2026-12-22-display-clock-and-scroll-power.md) 与 Wave 3/4 K90 真机四场景对照日志（`reuse-w34-r1` `gov=0, relbuf=0` 与 `reuse-w34-r2a` `gov=1, relbuf=1`），处理器、调频与展示链路上的实测归因如下。
+
+- **热限频未触发**：两轮手势期间最高温分别为 `50.8 °C` 与 `67.4 °C`，`hot_ticks = 0`、`cap_ms = 0`、`set_fail = 0`；四场景 120 Hz 掉拍与热保护无关。
+- **测量混杂项（`fb_overlay=1` 禁用 `fb_direct=1`）**：`reuse-w34-r1` 启动参数带 `fb_overlay=1`，`reuse-w34-r2a` 在跑 `ui-fps.py` 前开启了 `kern.annibale.fb_overlay=1`。`MiniFramebufferPacing.inc` 在叠层开启时回退 `showLayers()` 处理器行拷贝，两轮被测帧 `fb_direct` 均为 0。
+- **行拷贝耗时压垮 8.33 ms 节拍**：`tl: v` 拷贝耗时（`done - shown`）中位数在桌面为 `3.22–4.15 ms`、App 资源库为 `4.92–5.24 ms`（`p95 = 11.1–11.9 ms`，`max = 27.8–28.2 ms`）、通知栏为 `4.99–5.77 ms`、控制中心为 `3.01–3.21 ms`。App 资源库在 4 ms GPU 与 5 ms 拷贝叠加后超过 8.33 ms，解释了跟手帧率由 2026-12-22 `fb_overlay=0` 的 `109.6–112.1 fps` 降至 `72.4–73.6 fps`；Wave 5 P-PERF 对照须在 `fb_overlay=0` 下采集。
+- **调频赶工标志污染（已修复）**：此前 `perf_want()` 无条件执行 `pd->rushed |= rush`，即使负载或超期已把中核抬至高于 `rush_mhz` 的 `3072 MHz`（控制中心 `sw=3789`）也会被标成赶工。随后 `op=8` 清除 `wi_rush_until` 后，Pass 2 在 4.5 ms 下一拍即绕过 `DOWN_MS` 降频，并在 `overrun_boost` 仍有效时把中核从 `3072 -> 2227 MHz` 或 `2400 -> 1785 MHz` 拉低。
+- **零保持赶工降频锯齿（已修复）**：真机 `tl: cf` 在 App 资源库与通知栏记录到 `147–177` 次 `< 25 ms` 的 `2400 -> 1363 -> 2400 MHz` 锯齿；桌面 `sw=2045` 掉拍中出现 `+11.2 ms` 降至 `1363 MHz` 后 4 ms 再升回 `2400 MHz`；App 资源库减速尾帧 `sw=2928` 在 `tl: s` 后 `3.86 ms` 降至 `556 MHz`，令随后到达的 `showLayers()` 拷贝拉长至 `18.44 ms`。
+- **Wave 5 `annibale_cpufreq.c` 修复方案**：仅在赶工抬高需求（`want > before_rush`）时置位 `pd->rushed` 并记录 `rushed_at`，非赶工需求达到或超过当前档位时清除 `pd->rushed`；赶工降频须满足 `!overrun_boost` 且距上次赶工满 `RUSH_HOLD_MS = 20 ms`（约 2.4 拍，为 `DOWN_MS = 200 ms` 的十分之一），保持期内将单次唤醒收窄至剩余时间，结束后恢复 `50 ms`／息屏 `1000 ms` 节拍；Pass 1 热保护与电池限温路径保持零延迟优先。
+- **控制中心与桌面起手归因**：`reuse-w34-r2a` 控制中心 `sw=3789`（7 拍 `58.5 ms`）中 `backboardd` 在 `tl: b -> tl: s` 耗时 `52.94 ms`（8 次 GPU 提交共 `56,513` words、18 次管线查询与首次编译、2 次同步栅栏等待），此时中核与大核均在 `3072 MHz` 且 `gpuWait = 0.9 ms`；桌面 `sw=1697`/`2045` 的 `12 ms` 准备前等待与 `SpringBoard`/`WidgetRenderer_Default` 并发提交相关，Wave 5 在 `fb_overlay=0` 基线上可进一步对比 `kern.annibale.cpufreq_boost=1600`（档位 6 `1555 MHz`，相对默认 `1500` 取整至档位 5 `1363 MHz`）、`fb_framephase=1` 与 `launch_boost=1`。

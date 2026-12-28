@@ -64,6 +64,9 @@ class AirIdentityTests(unittest.TestCase):
         identity = air_inputs.input_id(self.record, self.record["patches_sha256"])
         self.record["air_input_id"] = identity
         (self.tree / air_inputs.HEADER).write_bytes(air_inputs.header(identity))
+        compiler = air_inputs.nir_compiler_id(self.src, self.tree.parents[2].name)
+        self.record["nir_compiler_id"] = compiler
+        (self.tree / air_inputs.NIR_HEADER).write_text(air_inputs.nir_header(compiler))
         self.air.write_bytes(tag_fixture(identity))
         self.record["library_sha256"] = air_inputs.digest(self.air)
 
@@ -117,6 +120,14 @@ class AirIdentityTests(unittest.TestCase):
     def test_old_dylib_with_updated_file_hash_is_rejected(self):
         self.air.write_bytes(tag_fixture("a" * 64))
         self.record["library_sha256"] = air_inputs.digest(self.air)
+        self.assertFalse(self.invoke()[0])
+
+    def test_generated_compiler_key_is_bound_to_frontend_inputs(self):
+        self.assertTrue(self.invoke()[0])
+        self.record["nir_compiler_id"] = "air-" + "0" * 32
+        self.assertFalse(self.invoke()[0])
+        self.record["nir_compiler_id"] = air_inputs.nir_compiler_id(self.src, self.tree.parents[2].name)
+        (self.tree / air_inputs.NIR_HEADER).write_text("stale")
         self.assertFalse(self.invoke()[0])
 
     def test_missing_generated_header(self):

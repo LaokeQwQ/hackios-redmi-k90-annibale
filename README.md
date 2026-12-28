@@ -10,43 +10,35 @@
 
 这是 [@LaokeQwQ](https://github.com/LaokeQwQ) 独立维护的社区分支，源自 [@iola1999](https://github.com/iola1999) 的 [REDMI K90 移植项目](https://github.com/iola1999/hackios-redmi-k90-annibale)。
 
-**[当前公开版：v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)**　[63 条上游 Issue 实时核查](docs/progress/2026-12-24-issue-coverage.md)　[更新日志](CHANGELOG.md)
+**[当前公开版：v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)**　[逐项核查](docs/progress/2026-12-28-issue-coverage.md)　[更新日志](CHANGELOG.md)
 
-本地正在审核后续源码；尚未推送为 main 或发布新 Release。最新上游清单为 63 条 Issue，逐条记录本 fork 代码证据、缺口和设备验收条件。
-
-当前公开的 preview.6 只发布源码和验证记录，**不含刷机包**。本地 63 条问题清单按代码证据为 16 条已接入、33 条部分覆盖、9 条待定位、5 条平台限制；这些数字不是设备实测通过数。设置统计页、黑屏/停帧、系统音频路由等仍未完成 fork 真机验收。[旧 M3E 候选](docs/progress/2026-12-22-b-candidate.md)沿用 v0.3.4 内核，不能验证新驱动；[构建指南](docs/development.md)说明如何核对内核、图形库和启动卷。
+公开预览版仅含源码和验证记录，不含刷机包。本分支已整合上游 [v0.3.9](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/tag/v0.3.9)。新代码未发布；[核查记录](docs/progress/2026-12-28-issue-coverage.md)区分上游设备反馈、分支离线回归与实际手机验收。
 
 > [!WARNING]
 >
-> **仍在实验阶段。** 首次安装需要调整分区，存在数据丢失和无法启动的风险。请先做[分区备份](docs/backup/README.md)并另存个人数据，确认能恢复后再继续。本分支尚未发布独立刷机包。
+> **首次安装和数据卷兼容性。** 首装会调整分区。请先做[分区备份](docs/backup/README.md)，并单独保存个人数据。上游从 v0.3.6 起支持 APFS 共享块，使用过新写入逻辑的数据卷不能直接交给不支持写时复制的旧内核挂载。切换 Git 分支不等于恢复数据。
 
 ## 1. 适配进度
 
-目标设备是 **REDMI K90**（`annibale`，骁龙 8 至尊版 / SM8750）。起点为上游 [`99bee48b`](https://github.com/iola1999/hackios-redmi-k90-annibale/tree/99bee48b661d5257f7e4afe9b74c2a8a39234b16)，系统基线为 XNU 12377 和 iOS 26.6.2（23G90）。
+目标是 **REDMI K90**（`annibale`，SM8750），系统基线为 XNU 12377 和 iOS 26.6.2（23G90）。POCO F8 Pro 的机型差异单独跟踪。
 
-| 模块 | 已在开发机验证 | 仍需验证或实现 |
+| 模块 | 本次源码与离线验证重点 | 仍需单独验收 |
 | --- | --- | --- |
-| 性能与温控 | 调频受限时减少无效唤醒，缩小双线性缩放的重绘范围 | 同亮度、同网络下的帧率、耗电与温升 |
-| 电池与亮屏 | 电量计健康度、循环次数、累计放电和亮屏请求时长可在悬浮窗查看；适配器功率只使用 PMIC 实测 VBUS/IBUS | 原生电池健康页面、按应用耗电和屏幕使用时间入口；PD/MI-PPS 协商 |
-| 蓝牙音频 | 离线检查覆盖 H4 会话清理、收发背压、休眠唤醒与中断交接 | HCI 固件交接、耳机类型、左右耳与充电盒电量、A2DP/LE Audio/LDAC、真耳机播放与通话 |
-| Windows 传输 | 改进开发工具的中文路径、分块读写和失败保护 | 资源管理器及 iTunes 原生识别仍缺 USB 设备栈 |
-| USB 音频与 CarPlay | UAC1 播放队列、采样率转换和部分离线契约测试 | 实际 USB 主机控制器/DMA、iTunes、CarPlay、系统音频路由、Type-C 耳机和小尾巴 |
-| 文件分享 | 修复分享服务缓存分类，优化 APFS 大文件克隆 | 从「文件」分享 IPA 给 TrollStore 后无响应仍待原场景复测 |
-| 启动、相机与 Wi-Fi | 修正关机意图传递、停流时序及扫描状态；启动卷根目录权限校验已加入打包流程 | B 槽 M3E 候选仍需真机验证；相机、视频模式及 Wi-Fi 首次加入重连 |
-| 蜂窝网络与热点 | 同步基带等待唤醒与 GNSS 更新，等待超时不得重放请求 | SIM 连续驻网、无限搜索、移动数据和热点均待真机复测 |
-| 天气与系统统计 | 确定性天气 fixture 可验证主机缓存和 UI 渲染；电量计与亮屏统计有宿主测试 | 真实 WeatherKit 授权、桌面天气、屏幕时间入口、原生电池健康与按应用耗电 |
-| 系统功能与音频输入 | 扬声器打开或写入失败后可在下次启动时重新打开，保留麦克风接口 | 截图、Apple 登录、Siri、麦克风、StandBy、视频模式和地图授权弹窗仍待真机复测 |
-| 耳机与生物识别 | 暂无可宣称的 K90 原生适配 | 小米/Redmi 耳机弹窗与盒/左右耳电量、LDAC/LE Audio、Touch ID；2D 相机识别不等同 Face ID，均未实现 |
-
-当前主机验证只覆盖源码契约和状态机，不代表这些系统功能已在手机上工作。USB xHCI/UAC1 路由代码已有离线测试，但板级 DWC3 角色切换与控制器 lease 尚未接通；PD/MI-PPS 协商也没有 charger trace 支持。
+| 蜂窝 | 上游 #83 修复等待基带关键服务就绪，补充重启期间旧响应回归 | 不同 SIM、弱网、连续切换系统后的驻网与通话 |
+| 显示与视频 | 依据实际可用图层决定遮挡，保留色彩范围、编解码切换与照明控制 | 短视频浮层、高频闪烁和 #78/#84 实体屏中缝 |
+| 相机 | 开停重试、旧帧清理、无效帧过滤和手电筒与前后摄切换 | #81 冷开、热开、切前后摄与拍摄；#88 其他应用调用前摄后退出 |
+| 性能与电量 | 纹理等待失败可重试，减少多余唤醒，保留电量、温控、传感器和亮屏统计 | 同温、同亮度下的流畅度、温升、待机与实际续航 |
+| 无线与音频 | 兼顾扫描取消、蓝牙重开、麦克风采样与播放中断恢复 | 首次接入、蓝牙耳机通话和 Siri 输入输出 |
+| 引导与文件 | 启动头读取失败不作有效判定，校验共享块、写入回退与根目录元数据 | POCO 启动黑屏、相册与文件分享、真实存储介质 |
+| 系统与连接 | 支持可选原生 USB 设备模式、枚举超时保护和主机端传输校验 | USB 外设兼容性；#79 录入、#87 锁屏解锁和 #68 第三方验证为不同场景 |
 
 ### 电池与亮屏面板
 
-开发内核可用 `fb_overlay=2` 显示统计页，`1` 为原性能页，`0` 关闭。面板只在画面更新时读取已有统计。亮屏时长按系统请求计算，放电量只累计有效采样区间。下图使用模拟数据。
+开发内核选择 `fb_overlay=3` 查看用量，`2` 为上游单行紧凑条，`1` 为完整性能卡，`0` 关闭。旧分支使用 `2` 查看用量的用户需要重新选择 `3`。亮屏时长按请求统计，放电量仅累计有效采样区间。下图使用模拟数据，详见[面板说明](docs/analysis/2026-12-19-framebuffer-performance-overlay.md)。
 
 ![电池健康度、循环次数、放电量和请求亮屏时长的模拟预览](assets/brand/k90-power-preview.png)
 
-上游的测试结果见[原版支持表](https://github.com/iola1999/hackios-redmi-k90-annibale/blob/99bee48b661d5257f7e4afe9b74c2a8a39234b16/README.md#2-支持状态)和[体验与性能清单](docs/backlog/experience-and-performance.md)。
+上游的[适配说明](https://github.com/iola1999/hackios-redmi-k90-annibale/blob/5ea6128a560daf151081ebef8d742e2a6dc0c18a/README.md)与[体验及性能清单](docs/backlog/experience-and-performance.md)描述上游测试范围。社区分支以本页和逐项核查记录为准。
 
 ## 2. 使用前必读
 
@@ -61,15 +53,9 @@
 - [文档索引](docs/README.md) · [架构总览](docs/plan/architecture.md) · [待办与候选](docs/backlog/README.md) · [源码构建](docs/development.md)
 - [主机测试与设备协作](docs/plan/debugging-and-collaboration.md) · [真机测试手册](docs/plan/device-test-playbook.md) · [自动化工具](tools/k90auto/README.md) · [K90Remote](tools/k90remote/README.md)
 
-本仓固定引用本分支的[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel/tree/main)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland/tree/main)。TrollStore 子模块沿用原版本。使用 Git 获取这三个子模块，GitHub 自动生成的源码压缩包不含子模块内容。
+主仓用 Git 子模块固定[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland)的具体提交，TrollStore 指针跟随上游 `0dc765e`。GitHub 自动生成的源码压缩包不含子模块。开发时请用 `git submodule status` 核对三个指针，不要将独立分支的最新提交混合打包。
 
-```sh
-git clone --branch v0.3.5-preview.7 --recurse-submodules https://github.com/LaokeQwQ/hackios-redmi-k90-annibale.git
-cd hackios-redmi-k90-annibale
-git submodule status
-```
-
-仅做离线复测可从[本版逐项记录](docs/progress/2026-12-24-issue-coverage.md)挑选测试。使用原有克隆的开发者请先保存本地改动，并核对两个子模块的远端地址是否已切换到本分支。
+离线复测可从[本版逐项记录](docs/progress/2026-12-28-issue-coverage.md)选择用例。当前整合没有新的公开标签。
 
 请先搜索[本分支 Issues](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/issues)，再选择[故障反馈、功能建议或文档勘误](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/issues/new/choose)。上游同类问题可附原链接，两个仓库的编号互相独立。
 
@@ -81,10 +67,10 @@ git submodule status
 | --- | --- | --- |
 | K90 移植、文档和工具 | [iola1999 / hackios-redmi-k90-annibale](https://github.com/iola1999/hackios-redmi-k90-annibale) 及贡献者 | [MIT](LICENSE) |
 | HackiOS 原始项目 | [OOSEX GANG](https://github.com/oosexgang) 的[内核](https://github.com/oosexgang/hackios-xnu-kernel)与[用户态](https://github.com/oosexgang/hackios-xnu-userland)；发起人 oodze，成员 netusd、wannqn、hxfuxyyXD | 以各组件的许可和版权声明为准 |
-| XNU 与驱动 | Apple、OOSEX GANG、[iola1999 / hackios-xnu-kernel](https://github.com/iola1999/hackios-xnu-kernel) 及贡献者 | [APSL 2.0](https://github.com/iola1999/hackios-xnu-kernel/blob/4224b13452edb84f67385246377afb2eed39fffc/LICENSE) · [第三方声明](https://github.com/iola1999/hackios-xnu-kernel/blob/4224b13452edb84f67385246377afb2eed39fffc/NOTICES.md) |
-| 用户态适配 | OOSEX GANG、[iola1999 / hackios-xnu-userland](https://github.com/iola1999/hackios-xnu-userland) 及贡献者 | [原创代码 MIT](https://github.com/iola1999/hackios-xnu-userland/blob/e7ff60d76d153ba756780c225d0e89a61a535e0c/LICENSE) · [第三方许可](https://github.com/iola1999/hackios-xnu-userland/blob/e7ff60d76d153ba756780c225d0e89a61a535e0c/README.md) |
+| XNU 与驱动 | Apple、OOSEX GANG、[iola1999 / hackios-xnu-kernel](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale) 及贡献者 | [APSL 2.0](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale/blob/2e41e14988f7c60a456a567a0230074489e6ae61/LICENSE) · [第三方声明](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale/blob/2e41e14988f7c60a456a567a0230074489e6ae61/NOTICES.md) |
+| 用户态适配 | OOSEX GANG、[iola1999 / hackios-xnu-userland](https://github.com/iola1999/hackios-xnu-userland-redmi-k90-annibale) 及贡献者 | [原创代码 MIT](https://github.com/iola1999/hackios-xnu-userland-redmi-k90-annibale/blob/760a3f55235d6cf60196b2ab2c392d435b7e216b/LICENSE) · [第三方许可](https://github.com/iola1999/hackios-xnu-userland-redmi-k90-annibale/blob/760a3f55235d6cf60196b2ab2c392d435b7e216b/README.md) |
 | UEFI | [Project Silicium](https://github.com/Project-Silicium) 的 Mu-Silicium 与 [K90 适配](https://github.com/iola1999/hackios-mu-silicium) | [BSD-2-Clause](https://github.com/iola1999/hackios-mu-silicium/blob/k90-port/LICENSE) |
-| TrollStore 子模块 | opa334（Lars Fröder）及贡献者，iola1999 移植 | [MIT 及部分文件 BSD-4-Clause](https://github.com/iola1999/TrollStore/blob/0aa937c4a0cf3a0cf043f099f7bb5c2c67dae964/LICENSE) |
+| TrollStore 子模块 | opa334（Lars Fröder）及贡献者，iola1999 移植 | [MIT 及部分文件 BSD-4-Clause](https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/LICENSE) |
 
 本分支由 [LaokeQwQ](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale) 维护。顶层原创文档、脚本和本分支新增的[标志 SVG](assets/brand/k90.svg)（[PNG](assets/brand/k90.png)）与封面采用 [MIT 许可证](LICENSE)。分发副本或实质性部分时须保留原版权和许可声明。该许可不替代子模块、第三方代码、系统文件、固件或商标各自的授权。
 

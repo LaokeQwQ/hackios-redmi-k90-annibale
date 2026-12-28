@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>K90 屏幕中线检查</title>
+<style>
+  * { box-sizing: border-box }
+  [hidden] { display: none }
+  body { margin: 0; color: #f4f6fa; background: #808080; font: 15px system-ui; user-select: none }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none }
+  section { position: fixed; bottom: 0; left: 0; right: 0; background: #141619;
+            padding: 15px max(12px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom))
+            max(12px,env(safe-area-inset-left)); max-height: 84%; overflow: auto }
+  main { max-width: 32rem; margin: auto }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; flex-wrap: wrap }
+  output { font-size: 12px; color: #bed0e4; font-variant-numeric: tabular-nums }
+  p { margin: 9px 0 12px; line-height: 1.55; font-size: 14px; color: #cbd0d6 }
+  div { display: flex; gap: 6px }
+  button { flex: 1; color: inherit; font: inherit; background: #30343b; border: 0;
+           border-radius: 10px; min-height: 44px; padding: 8px 3px; cursor: pointer; touch-action: manipulation }
+  button[aria-pressed=true] { background: #eef3f9; color: #11151b; font-weight: 650 }
+  #compare:not([hidden]) { margin-top: 8px }
+  #compare button { color: #c4d7ef; border: 1px solid #485667; background: transparent; font-size: 14px }
+  #compare button[aria-pressed=true] { background: #25374c; border-color: #98bdf1; color: #ecf4ff }
+  button:focus-visible { outline: 2px solid #a4d7ff; outline-offset: 2px }
+</style>
+<canvas aria-label="屏幕中线检查图案，轻点切换面板，左右拖动平移图案"></canvas>
+<section>
+  <main>
+    <header><strong>屏幕中线检查</strong><output aria-live="polite"></output></header>
+    <p>轻点图案可隐藏或显示面板。先看灰底，再对比斜线原位和平移后的实屏，观察折弯是否留在正中。</p>
+    <div id="modes" role="group" aria-label="检查图案">
+      <button aria-pressed="true">中灰</button>
+      <button aria-pressed="false">深灰</button>
+      <button aria-pressed="false">渐变</button>
+      <button aria-pressed="false">斜线</button>
+    </div>
+    <div id="compare" role="group" aria-label="移动画布内的图案" hidden>
+      <button aria-pressed="true">A　原位</button>
+      <button aria-pressed="false">B　右移 8 px</button>
+    </div>
+  </main>
+</section>
+<script>
+  const canvas = document.querySelector('canvas');
+  const panel = document.querySelector('section');
+  const buttons = document.querySelectorAll('#modes button');
+  const compare = document.querySelector('#compare');
+  const positions = compare.querySelectorAll('button');
+  const statusLine = document.querySelector('output');
+  const ctx = canvas.getContext('2d', {alpha: false});
+  let mode = 0, shift = 0, start = null;
+
+  function paint() {
+    const w = canvas.width, h = canvas.height;
+    if (!w || !h) return;
+    // One continuous source. No edge, guide or separate draw call at the panel seam.
+    // Both controls and swipes use integer canvas pixels, not CSS pixels.
+    const period = mode === 3 ? 32 : w;
+    const phase = ((shift % period) + period) % period;
+    const pixels = ctx.createImageData(w, h);
+    const row = new Uint32Array(pixels.data.buffer);
+    const rows = mode === 3 ? Math.min(32, h) : 1;
+    for (let y = 0; y < rows; ++y) {
+      for (let x = 0; x < w; ++x) {
+        const u = x - phase;
+        let v = mode === 0 ? 128 : 48;
+        if (mode === 2) v = Math.round(128 + 84 * Math.sin(2 * Math.PI * u / w));
+        if (mode === 3) v = ((u + y) & 31) < 5 ? 216 : 76;
+        row[y * w + x] = 0xff000000 | (v * 0x010101);
+      }
+    }
+    for (let y = rows; y < h; y += rows) {
+      row.copyWithin(y * w, 0, w * Math.min(rows, h - y));
+    }
+    ctx.putImageData(pixels, 0, 0);
+    compare.hidden = mode < 2;
+    positions.forEach((b, i) => b.setAttribute('aria-pressed', String(phase === i * 8)));
+    statusLine.textContent = '画布 ' + w + ' × ' + h + (mode >= 2 ? ' · 相移 ' + phase + ' px' : '');
+  }
+
+  function resize() {
+    start = null;
+    canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
+    canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
+    paint();
+  }
+
+  buttons.forEach((button, i) => button.onclick = () => {
+    buttons[mode].setAttribute('aria-pressed', 'false');
+    mode = i;
+    shift = 0;
+    button.setAttribute('aria-pressed', 'true');
+    paint();
+  });
+  positions.forEach((button, i) => button.onclick = () => {
+    shift = i * 8;
+    paint();
+  });
+  canvas.onpointerdown = e => {
+    if (!e.isPrimary) return;
+    canvas.setPointerCapture(e.pointerId);
+    start = {id: e.pointerId, x: e.clientX, shift};
+  };
+  canvas.onpointerup = e => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x;
+    if (Math.abs(dx) < 4) panel.hidden = !panel.hidden;
+    else if (mode >= 2 && canvas.clientWidth) {
+      shift = start.shift + Math.round(dx * canvas.width / canvas.clientWidth);
+      paint();
+    }
+    start = null;
+  };
+  canvas.onpointercancel = canvas.onlostpointercapture = e => {
+    if (start && e.pointerId === start.id) start = null;
+  };
+  window.addEventListener('resize', resize);
+  resize();
+</script>
+</html>
