@@ -115,6 +115,8 @@ jobs:
             hackios-xnu-kernel/tools/tests/test-apfs-ioctl.py \
             tools/release/test-b-candidate.py \
             hackios-xnu-kernel/tools/tests/test-annibale-ipa-map.py \
+            hackios-xnu-kernel/tools/tests/test-mhi-lowdma.py \
+            hackios-xnu-kernel/tools/tests/test-mhi-dma-budget.py \
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-open.py \
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-channel.py \
             hackios-xnu-kernel/tools/tests/test-annibale-wifi-channels.py \
