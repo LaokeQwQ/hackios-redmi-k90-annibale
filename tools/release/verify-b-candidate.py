@@ -180,7 +180,7 @@ def check_trials(record, bodies):
     package_diagnostics.verify_service_trials(trials, cache, bodies.__getitem__)
 
 
-def verify(image, baseline_image, loader, src, standalone):
+def verify(image, baseline_image, loader, src, standalone, usb_kernel=None):
     for f in (image, baseline_image):
         require(f.stat().st_size == BOOT_SIZE, "unexpected image length")
     original_sha = kp.digest(image)
@@ -205,7 +205,23 @@ def verify(image, baseline_image, loader, src, standalone):
     release.verify_release_root(packed / "root", complete=True)
     record = json.loads((packed / "manifest.json").read_text(encoding="utf-8"))
     require(32 <= standalone.stat().st_size <= LIMIT, "invalid standalone file size")
-    expected = {"kernel": linked["kernel_sha256"], "ramdisk": record["root_sha256"],
+    expected_kernel = linked["kernel_sha256"]
+    if usb_kernel is not None:
+        kc = release.find_kernelcache(release.IPSW)
+        bind = ROOT / release.USB_BIND
+        require(kc.is_file() and bind.is_file() and usb_kernel.is_file(), "missing USB injection inputs")
+        with tempfile.TemporaryDirectory() as tmp:
+            rebuilt = Path(tmp) / "kernel-usb.bin"
+            subprocess.run([sys.executable, "-B", str(K / "tools/usb_inject.py"), "inject",
+                            "--kc", str(kc), "--bind", str(bind),
+                            "--kernel", str(K / kp.KERNEL_OUT), "-o", str(rebuilt)],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            expected_kernel = kp.digest(usb_kernel)
+            require(kp.digest(rebuilt) == expected_kernel, "USB-injected kernel does not match current uninjected kernel")
+        subprocess.run([sys.executable, "-B", str(K / "tools/usb_inject.py"), "verify",
+                        "--kc", str(kc), "--bind", str(bind), "--kernel", str(usb_kernel)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    expected = {"kernel": expected_kernel, "ramdisk": record["root_sha256"],
                 "rdimage": kp.digest(flashboot), "loader.efi": kp.digest(loader)}
     with standalone.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as candidate:
         key = compare(payload, candidate, expected, baseline)
@@ -233,11 +249,15 @@ def verify(image, baseline_image, loader, src, standalone):
         subprocess.run([sys.executable, "-I", str(K / "prebuilt/avb/avbtool.py"), "verify_image",
                         "--image", str(copy)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     require(kp.digest(image) == original_sha, "image changed during verification")
-    return {"candidate_only": True, "image_sha256": original_sha, "kernel_type": key,
-            "inputs": expected, "apfs_entries": len(listing) + 1, "trials": list(TRIALS),
-            "kernel_commit": linked["kernel_commit"], "station_input_id": linked["station_input_id"],
-            "air_input_id": record["air_input_id"], "air_sha256": record["air_sha256"],
-            "loader_version": version}
+    out = {"candidate_only": True, "image_sha256": original_sha, "kernel_type": key,
+           "inputs": expected, "apfs_entries": len(listing) + 1, "trials": list(TRIALS),
+           "kernel_commit": linked["kernel_commit"], "station_input_id": linked["station_input_id"],
+           "air_input_id": record["air_input_id"], "air_sha256": record["air_sha256"],
+           "loader_version": version}
+    if usb_kernel is not None:
+        out["usb_injected"] = True
+        out["uninjected_kernel_sha256"] = linked["kernel_sha256"]
+    return out
 
 
 def main():
@@ -247,8 +267,9 @@ def main():
     parser.add_argument("--loader", type=Path, required=True, help="current M3E loader EFI")
     parser.add_argument("--standalone", type=Path, default=K / "out/standalone-payload.bin")
     parser.add_argument("--src", type=Path, default=Path(os.environ.get("XNU26_SRC", K / "xnu-src/xnu-12377.121.6")))
+    parser.add_argument("--usb-kernel", type=Path, default=None, help="USB-injected kernel matching --kernel provenance")
     args = parser.parse_args()
-    result = verify(args.image, args.baseline, args.loader, args.src.resolve(), args.standalone)
+    result = verify(args.image, args.baseline, args.loader, args.src.resolve(), args.standalone, args.usb_kernel)
     print(json.dumps(result, indent=2))
 
 

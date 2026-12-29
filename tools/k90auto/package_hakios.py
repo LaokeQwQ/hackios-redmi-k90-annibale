@@ -115,6 +115,8 @@ def _maybe_build_optional_daemons(
     if not ENABLED:
         return
     services = src_root / "userland/src/services"
+    daemon_dir = out_dir / "hakios-daemons"
+    daemon_dir.mkdir(parents=True, exist_ok=True)
     # 1. annibale_anisetted (arm64e, apple-auth + MbedTLS static libs OR prebuilt override)
     prebuilt_ani = os.environ.get("HAKIOS_ANISETTED_BIN", "")
     ani_deps = Path(os.environ.get("ANI_DEPS", "/opt/k90/deps"))
@@ -123,10 +125,12 @@ def _maybe_build_optional_daemons(
     elif (ani_deps / "arm64e/libapple_auth_adi_arm64e.a").is_file() and (
         ani_deps / "arm64e/libmbedcrypto_arm64e.a"
     ).is_file():
-        out_bin = obj_dir / ANISETTE_BIN
+        out_bin = daemon_dir / ANISETTE_BIN
         cmd = [
             *_cxx_base("arm64e", src_root),
             "-std=c++20", "-Os", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+            f"-ffile-prefix-map={src_root}=.",
+            f"-ffile-prefix-map={ani_deps}=.",
             f"-I{services}",
             f"-I{ani_deps / 'apple-auth/include'}",
             f"-I{ani_deps / 'arm64e/aa_inc'}",
@@ -154,10 +158,12 @@ def _maybe_build_optional_daemons(
     elif (nac_deps / "lib/libipa_nac_ios.a").is_file() and (
         nac_deps / "lib/libunicorn_arm64.a"
     ).is_file() and iosstore_cpp.is_dir():
-        out_bin = obj_dir / NACD_BIN
+        out_bin = daemon_dir / NACD_BIN
         cmd = [
             *_cxx_base("arm64", src_root),
             "-std=c++20", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations",
+            f"-ffile-prefix-map={src_root}=.",
+            f"-ffile-prefix-map={nac_deps}=.",
             f"-I{services}",
             f"-I{iosstore_cpp}",
             "-isystem", str(nac_deps / "include"),
