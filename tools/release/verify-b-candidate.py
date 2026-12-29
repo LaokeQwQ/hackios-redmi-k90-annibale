@@ -34,7 +34,7 @@ import package_diagnostics  # noqa: E402
 
 LIMIT = 128 << 20
 BOOT_SIZE = 96 << 20
-TRIALS = ("screen_time_events", "powerlog_trial", "usb_device_events")
+TRIALS = ("screen_time_events", "powerlog_trial", "usb_device_events", "account_events", "bt_start_events")
 ENTRIES = {"loader.efi", "kernel", "kernel4k", "ramdisk", "rdimage", "cmdline", "identity", "memsize"}
 MANDATORY = ENTRIES - {"kernel", "kernel4k"}
 

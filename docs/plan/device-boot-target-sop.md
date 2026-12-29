@@ -35,7 +35,9 @@
 
 - 在 LK 中使用 `set_active` 选择目标槽，再执行 `reboot`。LK 的 `set_active` 同步更新 GPT 活动槽和 UFS Boot LUN。
 - 切到 `<hackios_slot>` 前先核对对侧 Android 槽位可用：`slot-successful:<android_slot>=yes`、`slot-unbootable:<android_slot>=no`。`reboot-lk.py --return-loader` 会自动检查这两个量（脚本默认 `b`），手工切槽时须自行核对。
-- 从 loader 回 Android，使用开机菜单的「Boot Android」，或在 loader 处于空闲状态且常驻区为空后执行 `fastboot -s xnuloader oem android`。内核提交 `c755e776` 起，这两个入口共用切槽逻辑。loader 更新 LUN 4 和 LUN 0 的 GPT，再写入并回读目标 UFS Boot LUN。写入或校验失败时留在 loader Fastboot。
+- 从 loader 回 Android，使用开机菜单的「Boot Android」，或在 loader 处于空闲状态且常驻区为空后执行 `fastboot -s xnuloader oem android`。内核提交 `c755e776` 起，这两个入口共用切槽逻辑。K90 须先确认两个槽位、原始介质身份及 LUN 4 与 LUN 0 的可写条件，不能把枚举顺序视作 LUN。
+- 需要更新 GPT 时，先写备表再写主表，每次刷新后核对实际回读内容。主表头校验失败时，仅在标准位置的备表能佐证表头和分区项时允许修复。复查目标槽后，按需修改并读回 UFS Boot LUN。任一步失败均不按成功路径重启；两张 GPT 和 Boot LUN 不是原子事务，失败后应重新核对，不能假定已回滚。
+- 选择 HyperOS 后仍有一次自动复位，交回原厂启动链。这不是直接从当前 loader 跳入另一槽的内核；验收以一次复位后进入目标系统、不重复回菜单为准。
 - 旧版 loader 切槽只更新 GPT。2026-11-20 真机复现活动槽已变为 B，LK 仍报告 `LoadImageAndAuth Fail`。已进入 LK 的设备可以用 `set_active b` 同步 Boot LUN，再 `reboot` 恢复 Android。修正版从 A 槽启动后以 `oem android` 通过验证，Android 启动完成且 UFS Boot LUN 为 2。
 - 从运行中的 iOS 退回驻留 loader：除主机执行 `fastboot -s xnuloader oem stop` 外，也可在触摸屏五指同时按住 1.5 秒（`annibale_input.c` 的 `EXIT_FINGERS=5`、`EXIT_HOLD_MS=1500`），内核依次调用 `annibale_var_save_on_return()` 同步 `/private/var`、`annibale_wifi_stop()` 停止 Wi-Fi，再经 `loader_return_by_gesture()` 退回 `xnuloader`（`getvar result` 返回 `returned ...`）。内核 `3cf5f17f` 起，五指只在 USB 链路连着电脑时生效（DWC3 `DCTL.RUN_STOP` 置位且 `DSTS` 链路状态为 0），否则忽略；开机后再插的线不会建立链路，见[开机后插线无法连接](../analysis/2026-12-11-usb-hotplug-after-boot.md)。
 - `reboot-lk.py` 的前置条件、记录文件与往返模式见 [k90auto 说明 §5](../../tools/k90auto/README.md#5-软件进入-lk-fastboot)。

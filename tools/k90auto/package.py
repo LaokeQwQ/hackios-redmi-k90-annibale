@@ -24,20 +24,8 @@ manifest.json, the logs); `jobs/` beside this script is the tracked copy of the 
 puts into the root image.
 """
 from pathlib import Path
-import hashlib
-import json
-import os
-import plistlib
-import shutil
-import re
-import struct
-import subprocess
-import sys
-import zlib
-
-import package_bluetooth, package_control, package_jetsam, package_touchid, package_video
-import package_root
-import air_inputs
+import hashlib, json, os, plistlib, re, shutil, struct, subprocess, sys, zlib
+import air_inputs, package_bluetooth, package_control, package_hakios, package_jetsam, package_root, package_touchid, package_video
 import package_diagnostics as diagnostics
 
 HERE = Path(__file__).resolve().parent        # tools/k90auto/
@@ -193,7 +181,8 @@ INJECT = (
     "".join(f"/annibale/lib/{p.filename} {' '.join(p.processes)}\n" for p in LOG_PROBES) +
     ("/annibale/lib/libannibale-ax.dylib " + " ".join(AX_PROCESSES) + "\n" if AX_PROCESSES else "") +
     ("/annibale/lib/libannibale-statusbar.dylib " + " ".join(STATUSBAR_PROCESSES) + "\n" if STATUSBAR_PROCESSES else "") + ("/annibale/lib/libannibale-bb.dylib CommCenter\n" if os.environ.get("BB_INJECT", "1") == "1" else "") +
-    ("/annibale/lib/libannibale-mescal.dylib " + " ".join(MESCAL_PROCESSES) + "\n" if MESCAL else ""))
+    ("/annibale/lib/libannibale-mescal.dylib " + " ".join(MESCAL_PROCESSES) + "\n" if MESCAL else "") +
+    package_hakios.inject_lines())
 JOBS = "etc/rc.jobs"
 # JOBS_SOURCE=... runs a different touch script than the acceptance one. A diagnostic that has
 # to catch the screen mid-drag needs its own timing, and the acceptance script stays as it is.
@@ -293,6 +282,7 @@ AUDIO_PLUGIN = "/lib/AnnibaleAudio.driver/AnnibaleAudio"
 # builds userland/src/services/bluetool.c into /bin/bluetool, points com.apple.BlueTool at it, lets the bluetooth
 # jobs through mkjobs.py's DENY, and sets KeepAlive and BT_HCI_TRANSPORT/BT_CHIP on com.apple.bluetoothd.
 BLUETOOTH = (os.environ.get("BLUETOOTH", "1" if BT_FW else "0") == "1" or "bluetooth" in os.environ.get("REST_ALLOW", "").split())
+SERVICE_TRIALS["bt_start_events"] = BLUETOOTH and REST
 BLUETOOL_SOURCES = [package_root.BLUETOOL_INPUT]
 BLUETOOL_FLAGS = ["-Os", "-Wall", "-Wextra", "-Werror", "-fblocks"]
 REST_TRIAL = (os.environ.get("REST_ALLOW", "").split() + (["audio"] if AUDIO else []) + (["bluetooth"] if BLUETOOTH else []))
@@ -741,6 +731,8 @@ def main():
     if package_touchid.ENABLED:
         bkdm1, fptool, fp_cmds = package_touchid.build_all(build, sha, SRC_ROOT, OUT)
         commands.update(fp_cmds)
+    hakios_products, hakios_cmds = package_hakios.build_all(SRC_ROOT, input26.parent, OUT)
+    commands.update(hakios_cmds)
     ax = OUT / "libannibale-ax.dylib"
     if AX_PROCESSES:
         commands["ax"] = build(AX_SOURCES, "/annibale/lib/libannibale-ax.dylib", AX_FLAGS, ax)
@@ -772,6 +764,7 @@ def main():
                             *(package_root.AUDIO_INPUTS if AUDIO else []),
                             *(BLUETOOL_SOURCES if BLUETOOTH else []), *(["userland/mkcommcenter.py"] if BB_PATCH_COMM_CENTER else []),
                             *(package_touchid.BKDM1_SOURCES + package_touchid.FPTOOL_SOURCES + package_touchid.HEADERS if package_touchid.ENABLED else []),
+                            *package_hakios.source_files(SRC_ROOT),
                             "userland/src/inject/inject_sb26_airdrop.inc",
                             "userland/src/inject/inject_sb26_loc.inc", "userland/src/inject/inject_sb26_layers_extra.inc",
                             "userland/src/inject/sb_metal_registration_sequence.inc",
@@ -970,15 +963,14 @@ def main():
         add_msaa(dest)
     cache = add_extra_jobs(dest)
     cache, rest_added = add_rest_jobs(dest, cache) if REST else (cache, [])
+    hakios_staged = package_hakios.stage_all(SRC_ROOT, dest, hakios_products, cache, cache_key)
+    landscape_cc_jobs = package_hakios.apply_landscape_cc_env(dest, cache, cache_key)
     jetsam_staged = package_jetsam.stage_jetsam_properties(WORKSPACE / "ios26/rootfs", dest / "LaunchDaemons")
     if ANNIBALE_DIAG:
         cache = add_diag(dest, cache)
-        # add_diag rewrote this job too; the assertion further down compares the packed plist with
-        # what this variable holds, so it has to be read again rather than kept from add_switch.
-        job = plistlib.loads((dest / JOB).read_bytes())
     if JOB_ENV:
         cache = add_env(dest, cache, JOB_ENV)
-        job = plistlib.loads((dest / JOB).read_bytes())
+    job = plistlib.loads((dest / JOB).read_bytes())
     (dest / "xpc/launchd.plist").write_bytes(plistlib.dumps(cache, fmt=plistlib.FMT_BINARY))
     # What launchd will know this boot, names only: the cache is the authority (iOS 26 takes its jobs
     # from /System/Library/xpc/launchd.plist, not from the LaunchDaemons directory), so reading the
@@ -1020,6 +1012,7 @@ def main():
              | ({"/lib/libannibale-mescal.dylib"} if MESCAL else set())
              | ({"/lib/libannibale-vt.dylib"} | package_video.H264H7_PATHS) - set(before)
              | {"/LaunchDaemons/" + name for name in rest_added} | ({"/LaunchDaemons/" + name for name in jetsam_staged} - set(before))
+             | ((set(hakios_staged["files"]) | {"/LaunchDaemons/" + j for j in hakios_staged["jobs"]}) - set(before))
              | ({"/etc/env"} | {"/etc/env/" + name for name in EXT_ENV} if EXT_ENV else set())
              # build.sh stages the AIR library only when build-air.py had already written it
              | ({"/lib/libannibaleair.dylib"} - set(before)))
@@ -1060,6 +1053,8 @@ def main():
                 # the two jobs below change this directory's own times as well
                 "/LaunchDaemons", *["/LaunchDaemons/" + name for name in EXTRA_JOBS if name not in JOBS_DROP],
                 *["/LaunchDaemons/" + name for name in rest_added], *["/LaunchDaemons/" + name for name in jetsam_staged],
+                *hakios_staged["files"], *["/LaunchDaemons/" + name for name in hakios_staged["jobs"]],
+                *["/LaunchDaemons/" + name for name in landscape_cc_jobs],
                 # the diagnostic switch rewrites the two jobs whose processes load the driver
                 *(["/LaunchDaemons/" + name for name in MSAA_JOBS] if ANNIBALE_DIAG else []),
                 *{"/LaunchDaemons/" + name for name, _, _ in JOB_ENV},

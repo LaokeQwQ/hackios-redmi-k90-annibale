@@ -2,7 +2,7 @@
 
 本文由 `tools/bootargs.py` 从 `hackios-xnu-kernel` 的 `xnu/files/`、`xnu26/files/` 与 `xnu26/patches/` 生成，不要手工修改。参数的取值与作用见「读取位置」列出的源文件。运行时拼出的参数名和经由其他封装函数读取的参数不在表内。命令行没有给出的参数，内核取 `xnu/files/pexpert/gen/annibale_boot_defaults.h` 中的默认值；命令行带 `boot_defaults=0` 时不取默认值。
 
-共 257 个参数。
+共 261 个参数。
 
 | 参数 | 读取位置 |
 |---|---|
@@ -117,9 +117,12 @@
 | `dadabt_vsc` | `bsd/dev/annibale/annibale_bt_ios.c` |
 | `ddr_acv` | `bsd/dev/annibale/annibale_ddr.c` |
 | `dpa_probe` | `bsd/dev/annibale/annibale_dataplane_probe.c` |
+| `fb_acl` | `iokit/Kernel/MiniFramebufferDCS.inc` |
 | `fb_frameinfo` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
 | `fb_frameinfo_lead_us` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
 | `fb_framephase` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
+| `fb_idle_drop` | `iokit/Kernel/MiniFramebufferStill.inc` |
+| `fb_low_floor` | `iokit/Kernel/MiniFramebufferDCS.inc` |
 | `fb_pcc` | `iokit/Kernel/MiniFramebufferPCC.inc` |
 | `fb_relbuf` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
 | `fb_relbuf_phase` | `iokit/Kernel/MiniFramebufferFrameInfo.inc` |
@@ -228,6 +231,7 @@
 | `torch_max_s` | `bsd/dev/annibale/annibale_torch.c` |
 | `torch_secs` | `bsd/dev/annibale/annibale_torch.c` |
 | `touch_flip` | `bsd/dev/annibale/annibale_goodix.c` |
+| `touch_gsi` | `bsd/dev/annibale/annibale_goodix.c` |
 | `touch_hv_steps` | `bsd/dev/annibale/annibale_goodix.c` |
 | `touch_lat` | `bsd/dev/annibale/annibale_camera_native.inc`、`bsd/dev/annibale/annibale_cpufreq.c`、`bsd/dev/annibale/annibale_goodix.c`、`bsd/dev/annibale/annibale_input.c`、`bsd/dev/annibale/annibale_threads.c` |
 | `touch_poll_us` | `bsd/dev/annibale/annibale_goodix.c` |

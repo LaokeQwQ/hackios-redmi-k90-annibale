@@ -24,18 +24,96 @@ K90_INACTIVE_HARD_MIN_MB = {
 # On K90 with opt-in apple_jpeg=1, annibale-jpegd maps 12 MP+ (18+ MB) camera/CMPhoto IOSurfaces.
 # 23G90 launchd (0x10000df54..0x10000dfd4) resolves Version4.Daemon.Override[label] ahead of
 # Override.Global (ActiveSoft/InactiveHard = 6 MB), which in turn precedes the job's own plist.
+# Also protect K90 zero-VM Apple ID / App Store / iCloud / APNs / MTP daemons and high-frequency
+# stock Apple ID/Store/iCloud daemons (ported from GIT-LINCC/nx789j-hakios-ios26 Wave-61/68).
 K90_DAEMON_JETSAM_OVERRIDES = {
     "com.annibale.jpegd": {
         "ActiveSoftMemoryLimit": 256,
         "InactiveHardMemoryLimit": 256,
         "JetsamPriority": 140,
     },
+    "com.annibale.anisetted": {
+        "ActiveSoftMemoryLimit": 48,
+        "InactiveHardMemoryLimit": 32,
+        "JetsamPriority": 100,
+        "EnablePressuredExit": False,
+    },
+    "com.annibale.nacd": {
+        "ActiveSoftMemoryLimit": 192,
+        "InactiveHardMemoryLimit": 128,
+        "JetsamPriority": 100,
+        "ThreadLimit": 32,
+        "EnablePressuredExit": False,
+    },
+    "com.annibale.mtpd": {
+        "ActiveSoftMemoryLimit": 64,
+        "InactiveHardMemoryLimit": 48,
+        "JetsamPriority": 100,
+        "EnablePressuredExit": False,
+    },
+    "com.apple.apsd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.akd": {"ActiveSoftMemoryLimit": 64, "InactiveHardMemoryLimit": 48},
+    "com.apple.accountsd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.appleaccountd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.appstored": {"ActiveSoftMemoryLimit": 96, "InactiveHardMemoryLimit": 64},
+    "com.apple.amsaccountsd": {"ActiveSoftMemoryLimit": 64, "InactiveHardMemoryLimit": 48},
+    "com.apple.amsengagementd": {"ActiveSoftMemoryLimit": 128, "InactiveHardMemoryLimit": 96},
+    "com.apple.storekitd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.jetpackassetd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.cloudd": {"ActiveSoftMemoryLimit": 64, "InactiveHardMemoryLimit": 48},
+    "com.apple.bird": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.cloudphotod": {"ActiveSoftMemoryLimit": 64, "InactiveHardMemoryLimit": 48},
+    "com.apple.FileProvider": {"ActiveSoftMemoryLimit": 64, "InactiveHardMemoryLimit": 48},
+    "com.apple.SecureBackupDaemon": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.protectedcloudstorage.protectedcloudkeysyncing": {
+        "ActiveSoftMemoryLimit": 48,
+        "InactiveHardMemoryLimit": 32,
+    },
+    "com.apple.ckdiscretionaryd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.gamed": {"ActiveSoftMemoryLimit": 64, "InactiveHardMemoryLimit": 48},
+    "com.apple.gamepolicyd": {"ActiveSoftMemoryLimit": 48, "InactiveHardMemoryLimit": 32},
+    "com.apple.audiomxd": {"InactiveHardMemoryLimit": 160},
+    "com.apple.mediaplaybackd": {"InactiveHardMemoryLimit": 160},
+}
+
+# Applied only when Version4.App.Override.Global is present (real V57 target plists).
+K90_APP_GLOBAL_OVERRIDES = {
+    "ActiveSoftMemoryLimit": 5120,
+    "ActiveHardMemoryLimit": 5632,
+    "InactiveSoftMemoryLimit": 384,
+}
+
+K90_EXTENSION_OVERRIDES = {
+    "com.apple.fileprovider-nonui": {
+        "ActiveHardMemoryLimit": 64,
+        "InactiveHardMemoryLimit": 48,
+    },
+    "com.apple.widgetkit-extension": {
+        "ActiveHardMemoryLimit": 160,
+        "InactiveHardMemoryLimit": 128,
+    },
 }
 
 
+def _merge_limit_floor(entry, spec):
+    """Raise positive numeric limits to at least spec (preserving -1 unlimited) and set bool/missing keys."""
+    changed = False
+    for key, want in spec.items():
+        cur = entry.get(key)
+        if isinstance(want, bool):
+            if cur is not want:
+                entry[key] = want
+                changed = True
+        elif cur is None or (isinstance(cur, int) and not isinstance(cur, bool) and 0 < cur < want):
+            entry[key] = want
+            changed = True
+    return changed
+
+
 def apply_k90_jetsam_overrides(doc):
-    """Apply K90-specific daemon memory overrides in Version4.Daemon.Override."""
-    overrides = doc.get("Version4", {}).get("Daemon", {}).get("Override")
+    """Apply K90-specific daemon, app, and extension memory overrides in Version4."""
+    v4 = doc.get("Version4", {})
+    overrides = v4.get("Daemon", {}).get("Override")
     if not isinstance(overrides, dict):
         return []
     patched = []
@@ -50,17 +128,21 @@ def apply_k90_jetsam_overrides(doc):
     for label, spec in K90_DAEMON_JETSAM_OVERRIDES.items():
         entry = overrides.get(label)
         if not isinstance(entry, dict):
-            overrides[label] = dict(spec)
-            patched.append(label)
+            if label == "com.annibale.jpegd" or len(overrides) > 10:
+                overrides[label] = dict(spec)
+                patched.append(label)
             continue
-        changed = False
-        for key, want in spec.items():
-            cur = entry.get(key)
-            if cur is None or (isinstance(cur, int) and not isinstance(cur, bool) and 0 < cur < want):
-                entry[key] = want
-                changed = True
-        if changed:
+        if _merge_limit_floor(entry, spec):
             patched.append(label)
+    app_global = v4.get("App", {}).get("Override", {}).get("Global")
+    if isinstance(app_global, dict) and _merge_limit_floor(app_global, K90_APP_GLOBAL_OVERRIDES):
+        patched.append("App.Override.Global")
+    ext_overrides = v4.get("Extension", {}).get("Override")
+    if isinstance(ext_overrides, dict):
+        for label, spec in K90_EXTENSION_OVERRIDES.items():
+            entry = ext_overrides.get(label)
+            if isinstance(entry, dict) and _merge_limit_floor(entry, spec):
+                patched.append("Extension." + label)
     return patched
 
 

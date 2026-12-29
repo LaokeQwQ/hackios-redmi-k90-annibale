@@ -78,7 +78,8 @@ mesa() {
 package() {
 	# Release images carry the usage services so Settings can populate Screen Time and battery history.
 	# Keep overrides for comparison builds; the package diagnostics still reject stale/mismatched caches.
-	AX="" AV_TEST=0 SHARE=1 REST=1 POWERLOG_TRIAL="${POWERLOG_TRIAL:-1}" SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" python3 tools/k90auto/package.py
+	AX="" AV_TEST=0 SHARE=1 REST=1 POWERLOG_TRIAL="${POWERLOG_TRIAL:-1}" ACCOUNT_EVENTS="${ACCOUNT_EVENTS:-1}" \
+		SCREEN_TIME_EVENTS="${SCREEN_TIME_EVENTS:-1}" USB_DEVICE_EVENTS="${USB_DEVICE_EVENTS:-1}" python3 tools/k90auto/package.py
 }
 
 loader() {

@@ -4,6 +4,7 @@
 
 ## 1. 当前进展、任务与决策
 
+- [nx789j 平台特性移植与 K90 实机问题修复（2026-12-28）](progress/2026-12-28-nx789j-parity-and-device-fixes.md)：全栈零虚拟机 Apple ID/App Store/iCloud/APNs/2FA、FPFS/MTP、动态无损扩容、性能温控、DMA 与实机问题修复的离线验证与真机复测边界。
 - [K90 启动时的 MHI 与 FastRPC 内存冲突（2026-12-28）](progress/2026-12-28-mhi-lowdma-panic.md)：首次启动异常的复现、DMA1 分配边界和 B 槽交接记录。
 - [K90 本机 B 槽候选构建（2026-12-28）](progress/2026-12-28-macos-package.md)：macOS 全量编译修正、M3E 变体与启动卷回读范围。
 - [本分支整合与 Issue 核查（2026-12-28）](progress/2026-12-28-issue-coverage.md)：当前上游基线、逐项修复依据、离线测试与独立真机验收条件。

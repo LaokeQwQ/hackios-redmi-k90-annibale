@@ -54,6 +54,29 @@ def extension_environment(env):
 POWER_JOB = "com.apple.PerfPowerServices"
 POWER_ENDPOINTS = ("com.apple.powerlog-GRRRR-Lite", "com.apple.powerlog.plxpclogger.xpc",
                    "com.apple.powerlog_mover")
+POWER_EXTENDED = "com.apple.PerfPowerServicesExtended"
+POWER_MARKER = "/var/mobile/Library/Caches/powerlogd.launchd"
+POWER_NOTIFY = {
+    "com.apple.PowerUIAgent": ("com.apple.powerlog.batteryServiceNotification",
+                               "com.apple.system.powersources.source",
+                               "com.apple.system.powermanagement.poweradapter"),
+    "com.apple.batteryintelligenced": ("com.apple.system.powersources.source",
+                                      "com.apple.system.powersources.chargingiconography"),
+}
+# Distinguish an explicit Program from argv[0] alone. Native 23G90 uses both
+# forms, and neither may be replaced or given additional arguments.
+POWER_PROVIDERS = {
+    POWER_JOB: (None, ["/usr/libexec/PerfPowerServices"], "mobile", POWER_ENDPOINTS),
+    POWER_EXTENDED: (None, ["/usr/libexec/PerfPowerServicesExtended"], None,
+                     ("com.apple.powerlog-GRRRR-FULL", "com.apple.powerlogd.XPCService.xpc")),
+    "com.apple.powerlogHelperd": (None, ["/usr/bin/powerlogHelperd"], None,
+                                 ("com.apple.powerlogHelperd.XPCService.xpc",)),
+    "com.apple.PowerUIAgent": ("/usr/libexec/PowerUIAgent", None, "mobile", ("com.apple.powerui.bdcdata",)),
+    "com.apple.batteryintelligenced": ("/usr/libexec/batteryintelligenced", None, "root",
+                                      ("com.apple.batteryintelligenced.batteryanalysis",
+                                       "com.apple.batteryintelligenced.batteryanalysismanager",
+                                       "com.apple.batteryintelligenced.batteryalgorithmscontrol")),
+}
 MIGRATION = "com.apple.bg.system.task"
 SETTINGS = "com.apple.ManagedSettings.effective-settings.changed"
 # Validate the actual cache, not just the request. In particular an older userland checkout
@@ -93,8 +116,6 @@ SCREEN_DIST = {
 # Providers already present in the stock input. Settings displays volume
 # totals separately from per-app sizes. Do not infer one from the other.
 DETAIL_PROVIDERS = {
-    "com.apple.PerfPowerServicesExtended": ("/usr/libexec/PerfPowerServicesExtended", None,
-                                           ("com.apple.powerlog-GRRRR-FULL", "com.apple.powerlogd.XPCService.xpc")),
     "com.apple.storagedatad": ("/usr/libexec/storagedatad", "mobile", ("com.apple.storagedatad",)),
     "com.apple.storagekitd": ("/usr/libexec/storagekitd", None, ("com.apple.storagekitd", "com.apple.storagekitd.dm")),
     "com.apple.cache_delete": ("/System/Library/PrivateFrameworks/CacheDelete.framework/deleted", "mobile",
@@ -115,6 +136,86 @@ SPACEATTRIBUTION_JOB = "com.apple.spaceattributiond"
 SPACEATTRIBUTION_ENDPOINT = "com.apple.spaceattributiond"
 
 
+# The REST pass must keep these services under their original executables
+# and users. No credentials, account records or live network requests here.
+ACCOUNT_SERVICES = {
+    'com.apple.akd': ('/System/Library/PrivateFrameworks/AuthKit.framework/akd', 'mobile', 'com.apple.ak.auth.xpc'),
+    'com.apple.appleaccountd': ('/usr/libexec/appleaccountd', 'mobile', 'com.apple.aa.accountService.xpc'),
+    'com.apple.accountsd': ('/System/Library/Frameworks/Accounts.framework/accountsd', 'mobile',
+                            'com.apple.accountsd.accountmanager'),
+    'com.apple.amsaccountsd': ('/System/Library/PrivateFrameworks/AppleMediaServices.framework/amsaccountsd',
+                               'mobile', 'com.apple.xpc.amsaccountsd'),
+    'com.apple.trustd': ('/usr/libexec/trustd', '_trustd', 'com.apple.trustd'),
+    'com.apple.nsurlsessiond': ('/usr/libexec/nsurlsessiond', 'mobile', 'com.apple.nsurlsessiond'),
+    'com.apple.timed': ('/usr/libexec/timed', '_timed', 'com.apple.timed.xpc'),
+}
+ACCESSORY_CLIENTS = {
+    'com.apple.bluetoothuserd': ('/usr/libexec/bluetoothuserd', 'mobile', 'com.apple.bluetoothuser.xpc'),
+    'com.apple.cloudpaird': ('/usr/libexec/audioaccessoryd', 'mobile', 'com.apple.AudioAccessoryServices'),
+}
+ACCOUNT_NOTIFY = {
+    'com.apple.akd': ('com.apple.springboard.lockstate', 'com.apple.mobile.keybagd.lock_status'),
+    'com.apple.appleaccountd': (FIRST_UNLOCK,),
+    'com.apple.amsaccountsd': ('com.apple.AppleMediaServices.accountCachedData.dataUpdated',
+                               'com.apple.AppleMediaServices.activeicloudaccountchanged'),
+}
+CLOCK_TOPIC = 'com.apple.systemconfiguration'
+CLOCK_EVENT = 'airplane mode changed'
+BT_START = 'com.apple.bluetooth.daemonStarted'
+
+
+def verify_native_events(trials, jobs, read_job, check_job, check_endpoint):
+    """Verify declarations, not whether iOS or the service provider accepts a sign-in."""
+    required = {}
+    if trials.get("account_events"):
+        required.update(ACCOUNT_SERVICES)
+    else:
+        for job in jobs.values():
+            label = job.get("Label")
+            events = job.get("LaunchEvents", {})
+            if ((label == 'com.apple.timed' and CLOCK_EVENT in events.get(CLOCK_TOPIC, {})) or
+                    set(ACCOUNT_NOTIFY.get(label, ())).intersection(events.get(NOTIFY, {}))):
+                raise ValueError("stale account lifecycle events")
+    if trials.get("bt_start_events"):
+        required.update(ACCESSORY_CLIENTS)
+    else:
+        for job in jobs.values():
+            if (job.get("Label") in ACCESSORY_CLIENTS
+                    and BT_START in job.get("LaunchEvents", {}).get(NOTIFY, {})):
+                raise ValueError("stale Bluetooth startup events")
+
+    for label, (executable, user, endpoint) in required.items():
+        clock = label == 'com.apple.timed'
+        job = read_job(label) if clock else check_job(label)
+        # nsurlsessiond declares Program only; both accessory clients use both
+        # fields. Refuse shadow Program values or extra arguments.
+        program = executable if label in ACCESSORY_CLIENTS or label == 'com.apple.nsurlsessiond' else None
+        argv = None if label == 'com.apple.nsurlsessiond' else [executable]
+        if (job.get('Program') != program or job.get('ProgramArguments') != argv or job.get('UserName') != user):
+            raise ValueError(f"{label}: unexpected native service executable or user")
+        check_endpoint(job, endpoint)
+        events = job.get("LaunchEvents", {})
+        if not isinstance(events, dict):
+            raise ValueError(f"{label}: invalid event dictionary")
+        if clock:
+            if (job.get("RunAtLoad") is not True or job.get("KeepAlive") != {"SuccessfulExit": False}
+                    or job["KeepAlive"]["SuccessfulExit"] is not False
+                    or {"StartInterval", "StartCalendarInterval", "QueueDirectories", "WatchPaths",
+                        "StartOnMount"} & job.keys()):
+                raise ValueError(f"{label}: unexpected clock startup trigger")
+            expected = {CLOCK_EVENT: {"Identifier": "com.apple.radios.plist", "KeyPath": "AirplaneMode", "Value": False}}
+            if (events != {CLOCK_TOPIC: expected} or events[CLOCK_TOPIC][CLOCK_EVENT]["Value"] is not False):
+                raise ValueError(f"{label}: unexpected clock events")
+        else:
+            names = (BT_START,) if label in ACCESSORY_CLIENTS else ACCOUNT_NOTIFY.get(label, ())
+            expected = {name: {"Notification": name} for name in names}
+            allowed = {NOTIFY} if names else set()
+            if label in ('com.apple.akd', 'com.apple.appleaccountd', 'com.apple.amsaccountsd'):
+                allowed.add('com.apple.xpc.activity')
+            if set(events) - allowed or events.get(NOTIFY, {}) != expected:
+                raise ValueError(f"{label}: unexpected or missing native notifications")
+
+
 def rest_enabled(env):
     value = env.get("REST", "1")
     if value not in ("0", "1"):
@@ -124,7 +225,7 @@ def rest_enabled(env):
 
 def service_trials(env, rest):
     result = {}
-    for key in ("POWERLOG_TRIAL", "SCREEN_TIME_EVENTS", "USB_DEVICE_EVENTS"):
+    for key in ("POWERLOG_TRIAL", "SCREEN_TIME_EVENTS", "USB_DEVICE_EVENTS", "ACCOUNT_EVENTS"):
         value = env.get(key, "0")
         if value not in ("0", "1"):
             raise ValueError(f"{key} expects 0 or 1")
@@ -159,8 +260,17 @@ def verify_service_trials(trials, cache, read_body):
         job = read_job(label)
         if not job.get("MachServices"):
             raise ValueError(f"{label}: no Mach services")
-        if {"RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval",
-            "StartOnMount", "QueueDirectories", "WatchPaths"} & job.keys():
+        prohibited = {"RunAtLoad", "StartInterval", "StartCalendarInterval",
+                      "StartOnMount", "QueueDirectories", "WatchPaths"}
+        if trials["powerlog_trial"] and label == POWER_EXTENDED:
+            policy = job.get("KeepAlive")
+            state = policy.get("PathState") if isinstance(policy, dict) else None
+            if (not isinstance(state, dict) or set(policy) != {"PathState"}
+                    or set(state) != {POWER_MARKER} or state[POWER_MARKER] is not True):
+                raise ValueError(f"{label}: unexpected full PowerLog path criteria")
+        else:
+            prohibited.add("KeepAlive")
+        if prohibited & job.keys():
             raise ValueError(f"{label}: unexpected startup trigger")
         return job
 
@@ -169,6 +279,8 @@ def verify_service_trials(trials, cache, read_body):
         owners = [j["Label"] for j in jobs.values() if endpoint in j.get("MachServices", {})]
         if owners != [label] or job["MachServices"].get(endpoint) is not True:
             raise ValueError(f"{label}: missing or conflicting endpoint: {endpoint}")
+
+    verify_native_events(trials, jobs, read_job, check_job, check_endpoint)
 
     if trials["screen_time_events"]:
         mobileasset = check_job(MOBILEASSET_JOB)
@@ -184,13 +296,27 @@ def verify_service_trials(trials, cache, read_body):
             raise ValueError(f"{SPACEATTRIBUTION_JOB}: stale _LimitLoadToDeviceTree restriction")
 
     if trials["powerlog_trial"]:
-        job = check_job(POWER_JOB)
-        if job.get("LaunchEvents"):
-            raise ValueError(f"{POWER_JOB}: expected Mach lookup only")
-        for endpoint in POWER_ENDPOINTS:
-            check_endpoint(job, endpoint)
-    elif any(job.get("Label") == POWER_JOB for job in jobs.values()):
-        raise ValueError("stale PowerLog trial: rebuild the base without PerfPowerServices")
+        for label, (program, argv, user, endpoints) in POWER_PROVIDERS.items():
+            job = check_job(label)
+            if (job.get("Program") != program or job.get("ProgramArguments") != argv
+                    or job.get("UserName") != user):
+                raise ValueError(f"{label}: unexpected power service program or user")
+            for endpoint in endpoints:
+                check_endpoint(job, endpoint)
+            events = job.get("LaunchEvents", {})
+            if label in POWER_NOTIFY:
+                expected = {name: {"Notification": name} for name in POWER_NOTIFY[label]}
+                if (not isinstance(events, dict) or set(events) - {NOTIFY, "com.apple.xpc.activity"}
+                        or events.get(NOTIFY) != expected):
+                    raise ValueError(f"{label}: unexpected or missing battery notifications")
+            elif events:
+                raise ValueError(f"{label}: unexpected PowerLog events")
+    else:
+        for job in jobs.values():
+            label = job.get("Label")
+            if (label == POWER_JOB or (label == POWER_EXTENDED and "KeepAlive" in job)
+                    or (label in POWER_NOTIFY and NOTIFY in job.get("LaunchEvents", {}))):
+                raise ValueError("stale PowerLog trial: rebuild the base with POWERLOG_TRIAL=0")
 
     if trials["powerlog_trial"] and trials["screen_time_events"]:
         for label, (program, user, endpoints) in DETAIL_PROVIDERS.items():

@@ -96,3 +96,12 @@ ARM PSCI 1.1 规定 `PSCI_SYSTEM_SUSPEND`（`0xC400000E`）要求除发起核之
 - 🔍 未验证/待确认：Wave 5 真机验收 `anntouch chord lock volup 120`（`#40-3` 硬件截屏）、`anntouch chord lock volup 1600`（`#40-9` 组合键关机界面）、USB 环境下设置关机经 `launchd -> reboot(RB_HALT) -> vfs_unmountall() -> poweroff-usb` 以及拔线关机（`PSCI_SYSTEM_OFF` / `TZ_POWER_SPMI_DISABLE_BUS_SMC64`，需用户在场按键恢复）。
 - 🔍 未验证/待确认：将 `annibale_pmk_rtc.h` 的只读探测接入开机诊断并验证 K90 `0x062` 的 SPMI EE 归属与 `PERPH_TYPE`，确认后再接通 P9 Stage 2a 定时唤醒。
 - 🔍 未验证/待确认：将 `ANNIBALE_BOOT_NEXT_AT` 消费逻辑接入 loader，并提供受控 sysctl/helper 供 `@settings-app` 触发一键切回 Android；同步将本批两篇文档链接补充进 `docs/README.md`。
+
+### 6.3 独立启动关机循环（2026-12-28，23G90 离线复核）
+
+用户报告滑块有反应，但画面会停住；随后关机转圈约 30 秒，退回桌面后又进入转圈。此前 USB 载荷重启通过不能排除这一现象。没有本次关机各阶段的机上时间戳，不能由时长推断某个服务超时。
+
+复核时发现，临时快速关机路径会影响非关机任务，撤销关机后还可能残留状态。现保留系统原生关机和服务退出流程，不跳过文件系统卸载；退出时也不强制重新打开充电。loader 在固件关机调用返回时保留失败结果，不将返回当作断电成功。
+
+- 离线边界：[生命周期检查](../../hackios-xnu-userland/tools/tests/test-sb26-shutdown-guard.py)、[关机交接](../../hackios-xnu-kernel/tools/tests/test-loader-poweroff.py)与[存储停机](../../hackios-xnu-kernel/tools/tests/test-annibale-ufshc-power.py)分别覆盖模拟回调、复位意图与存储路径，不是完整的系统关机记录。
+- 验收条件：取消关机后可正常返回桌面和使用音频；独立启动确认关机后不再回桌面，设备保持断电且可由侧键重新启动。若仍循环，先区分界面重启、服务退出、卷卸载与固件断电停在哪一段。

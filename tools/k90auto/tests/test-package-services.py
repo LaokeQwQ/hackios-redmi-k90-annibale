@@ -21,7 +21,7 @@ DAEMONS = Path("System/Library/LaunchDaemons")
 SETTINGS_AGENT = "com.apple.ScreenTimeSettingsAgent"
 CONFIG = "com.apple.configd"
 LOCAL = "com.apple.mobile.lockdown"
-LABELS = [diag.POWER_JOB, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG, *diag.DETAIL_PROVIDERS,
+LABELS = [*diag.POWER_PROVIDERS, SETTINGS_AGENT, *diag.SCREEN_EVENTS, CONFIG, *diag.DETAIL_PROVIDERS,
           diag.MOBILEASSET_JOB, diag.SPACEATTRIBUTION_JOB]
 
 
@@ -46,8 +46,36 @@ def fixture(label):
         job["_LimitLoadToDeviceTree"] = {"filesystems": "e-apfs"}
     if label == CONFIG:
         job["MachServices"]["com.apple.SystemConfiguration.USBDeviceConfig"] = True
-    if label == diag.POWER_JOB:
-        job["MachServices"] = dict.fromkeys(diag.POWER_ENDPOINTS, True)
+    if label == "com.apple.PerfPowerServices":
+        job["UserName"] = "mobile"
+        job["ProgramArguments"] = ["/usr/libexec/PerfPowerServices"]
+        job["MachServices"] = dict.fromkeys(("com.apple.powerlog-GRRRR-Lite",
+                                             "com.apple.powerlog.plxpclogger.xpc",
+                                             "com.apple.powerlog_mover"), True)
+    if label == "com.apple.PerfPowerServicesExtended":
+        job["KeepAlive"] = {"PathState": {"/var/mobile/Library/Caches/powerlogd.launchd": True}}
+        job["ProgramArguments"] = ["/usr/libexec/PerfPowerServicesExtended"]
+        job["MachServices"] = dict.fromkeys(("com.apple.powerlog-GRRRR-FULL",
+                                             "com.apple.powerlogd.XPCService.xpc"), True)
+    if label == "com.apple.powerlogHelperd":
+        job["ProgramArguments"] = ["/usr/bin/powerlogHelperd"]
+        job["MachServices"] = {"com.apple.powerlogHelperd.XPCService.xpc": True}
+    if label in ("com.apple.PowerUIAgent", "com.apple.batteryintelligenced"):
+        job.pop("ProgramArguments")
+        names = ["com.apple.system.powersources.source", "unrelated"]
+        if label == "com.apple.PowerUIAgent":
+            job.update(Program="/usr/libexec/PowerUIAgent", UserName="mobile",
+                       MachServices={"com.apple.powerui.bdcdata": True})
+            names += ["com.apple.powerlog.batteryServiceNotification",
+                      "com.apple.system.powermanagement.poweradapter"]
+        else:
+            services = ("batteryanalysis", "batteryanalysismanager", "batteryalgorithmscontrol")
+            job.update(Program="/usr/libexec/batteryintelligenced", UserName="root",
+                       MachServices={label + "." + name: True for name in services})
+            names += ["com.apple.system.powersources.chargingiconography"]
+        job["LaunchEvents"] = {"com.apple.notifyd.matching": {n: {"Notification": n} for n in names},
+                               "com.apple.xpc.activity": {"existing": {"Interval": 3600}},
+                               "unrelated": {"ignored": {}}}
     if label in diag.SCREEN_ENDPOINTS:
         job["MachServices"][diag.SCREEN_ENDPOINTS[label]] = True
     if label in diag.SCREEN_EVENTS:
@@ -83,7 +111,7 @@ def exercise(root, source):
     src = root / "tools/k90auto"
     src.mkdir(parents=True)
     for name in ("air_inputs.py", "package.py", "package_apfs.py", "package_bluetooth.py", "package_control.py",
-                 "package_diagnostics.py", "package_jetsam.py", "package_root.py", "package_touchid.py", "package_video.py"):
+                 "package_diagnostics.py", "package_hakios.py", "package_jetsam.py", "package_root.py", "package_touchid.py", "package_video.py"):
         shutil.copyfile(SRC / name, src / name)
     kernel = root / "hackios-xnu-kernel"
     for name in ("userland", "ios26", "tools/apfs", "tools/mesa"):
@@ -136,8 +164,16 @@ def exercise(root, source):
             assert "RunAtLoad" not in job
             if label == CONFIG and env.get("USB_DEVICE_EVENTS") == "1":
                 assert job["KeepAlive"] is True
+            elif label == diag.POWER_EXTENDED and env.get("POWERLOG_TRIAL") == "1":
+                assert job["KeepAlive"] == originals[label]["KeepAlive"]
             else:
                 assert "KeepAlive" not in job
+            if label in diag.POWER_NOTIFY:
+                source_events = originals[label]["LaunchEvents"]
+                expected = {"com.apple.xpc.activity": source_events["com.apple.xpc.activity"]}
+                if env.get("POWERLOG_TRIAL") == "1":
+                    expected[diag.NOTIFY] = {n: source_events[diag.NOTIFY][n] for n in diag.POWER_NOTIFY[label]}
+                assert job["LaunchEvents"] == expected
             if label in diag.SCREEN_EVENTS:
                 topic, _ = diag.SCREEN_EVENTS[label]
                 retained = job.get("LaunchEvents", {}).get(topic)
@@ -158,7 +194,9 @@ def exercise(root, source):
     trial = {"POWERLOG_TRIAL": "1"}
     flags, cache, bodies = build("power", trial)
     power = "/LaunchDaemons/" + diag.POWER_JOB + ".plist"
-    assert {p: b for p, b in bodies.items() if p != power} == baseline[2]
+    assert {p for p, b in bodies.items() if b != baseline[2].get(p)} == {
+        "/LaunchDaemons/" + label + ".plist"
+        for label in (diag.POWER_JOB, diag.POWER_EXTENDED, *diag.POWER_NOTIFY)}
     screen = build("screen", {"SCREEN_TIME_EVENTS": "1"})
     assert len(screen[2]) == len(baseline[2])
     assert sum(b != baseline[2][p] for p, b in screen[2].items()) == 4
@@ -227,8 +265,33 @@ def exercise(root, source):
                  "missing or conflicting", all_on)
     check_damage("com.apple.cache_delete", lambda j: j.update(ProgramArguments=["/unexpected"]),
                  "detail provider", all_on)
-    check_damage("com.apple.PerfPowerServicesExtended", lambda j: j.update(RunAtLoad=True),
-                 "startup trigger", all_on)
+    check_damage(diag.POWER_EXTENDED, lambda j: j.update(RunAtLoad=True), "startup trigger", all_on)
+    for policy in (True, {"PathState": {diag.POWER_MARKER: False}}, {"PathState": {diag.POWER_MARKER: 1}},
+                   {"PathState": {"/another": True}}, {"PathState": {diag.POWER_MARKER: True, "/extra": True}},
+                   {"PathState": {diag.POWER_MARKER: True}, "SuccessfulExit": False}):
+        check_damage(diag.POWER_EXTENDED, lambda j: j.update(KeepAlive=policy), "PowerLog path", all_on)
+    check_damage(diag.POWER_EXTENDED, lambda j: j.pop("KeepAlive"), "PowerLog path", all_on)
+    check_damage(diag.POWER_JOB, lambda j: j.update(LaunchEvents={"other": {}}), "PowerLog events", all_on)
+    for label, (_, _, _, endpoints) in diag.POWER_PROVIDERS.items():
+        check_damage(label, lambda j: j.update(Program="/unexpected"), "power service program", all_on)
+        check_damage(label, lambda j: j.update(ProgramArguments=["/unexpected"]), "power service program", all_on)
+        check_damage(label, lambda j: j.update(UserName="unexpected"), "power service program", all_on)
+        check_damage(label, lambda j: j["MachServices"].update({endpoints[0]: False}), "missing or conflicting", all_on)
+    for label, names in diag.POWER_NOTIFY.items():
+        for name in names:
+            check_damage(label, lambda j: j["LaunchEvents"][diag.NOTIFY].pop(name), "battery notifications", all_on)
+        check_damage(label, lambda j: j["LaunchEvents"][diag.NOTIFY].update(other={}), "battery notifications", all_on)
+        check_damage(label, lambda j: j["LaunchEvents"][diag.NOTIFY][name].update(Notification="unexpected"),
+                     "battery notifications", all_on)
+        check_damage(label, lambda j: j.update(KeepAlive=True), "startup trigger", all_on)
+    stale = deepcopy(baseline[1])
+    path = "/System/Library/LaunchDaemons/"
+    for label in (diag.POWER_EXTENDED, *diag.POWER_NOTIFY):
+        base_job = stale["LaunchDaemons"][path + label + ".plist"]
+        replaced = cache["LaunchDaemons"][path + label + ".plist"]
+        stale["LaunchDaemons"][path + label + ".plist"] = replaced
+        rejected(lambda: diag.verify_service_trials(baseline[0], stale, baseline[2].__getitem__), "stale PowerLog")
+        stale["LaunchDaemons"][path + label + ".plist"] = base_job
     for argv in ([], "/usr/libexec/mobileassetd", ["/unexpected"],
                  ["/System/Library/PrivateFrameworks/MobileAsset.framework/Support/mobileassetd"],
                  ["/usr/libexec/mobileassetd", "--unexpected"]):

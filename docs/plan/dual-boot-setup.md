@@ -10,6 +10,8 @@ UFS LUN 0（`/dev/block/sda`）逻辑块大小为 4096 字节，原厂分区表�
 - `darwin_var`（自定义大小，Android 侧 `/dev/block/sda36`，XNU 侧 `/dev/ufs_darwin_var`）：挂载为 `/private/var` 可写数据盘，经 `annibale_ufshc` 原生 `WRITE(10)` 落盘。分区为 APFS 容器时挂载其中的 Data 卷；早期安装是内核直写块持久化层 `ANNFS001`，可按第 4 节原地转为 APFS。
 - `darwin_nvram`（32 MiB，划分区域的最后一段，Android 侧 `/dev/block/sda37`，XNU 侧 `/dev/ufs_darwin_nvram`）：开头是 NVRAM bank，16 MiB 处是 panic 日志，见[持久化 NVRAM](../analysis/2026-11-16-persistent-nvram.md)。`v0.1.4` 及更早版本划分的分区表没有这个分区，NVRAM 只在一次运行内有效，按第 4 节拆出。
 
+启动需要独立的 `darwin_var`。`darwin-expand-plan.py` 的动态布局仅支持路线 A，拒绝把系统卷与数据卷合并的路线 B。动态布局只按输入的边界计算容量，分区顺序也与下方示例不同，不能替代对本机 GPT 的核验。
+
 不同整机存储容量可按需传入 `--var-gib` 调整划分大小；下文以 **256 GB 机型划分 120 GiB（16 GiB `darwin` + 104 GiB `darwin_var` 与 `darwin_nvram`）** 为例，512 GB／1 TB 等机型或不同空间分配需求请按实际情况填写 `--var-gib`，并以 `userdata-dual-carve.py` 根据本机 GPT 计算出的块数与 LBA 为准：
 
 | 分区名 | Android 节点 | XNU 节点 | 256 GB 机型示例 LBA 范围 | 示例容量 | 用途 |
@@ -41,16 +43,11 @@ adb -s "$ANDROID_SERIAL" shell "dd if=/dev/block/dm-55 bs=4096 count=1" > out/gp
 
 # 2. 生成新主备 GPT 表（--var-gib 104 为 256 GB 机型示例，其他容量机型按需调整）
 python3 hackios-xnu-kernel/tools/userdata-dual-carve.py out/gpt-carve --root-gib 16 --var-gib 104
-
-# 3. 按脚本输出的 Execution Sequence 块数与 seek 偏移执行缩容并写回主备 GPT 表
-#    （下述数值为 256 GB 机型 64041984 块示例，其他容量机型请替换为脚本实际打印的命令）
-adb -s "$ANDROID_SERIAL" shell "/data/local/tmp/f2fs-resize /data 29065728"
-adb -s "$ANDROID_SERIAL" push out/gpt-carve/gpt-head.new /data/local/tmp/gpt-head.new
-adb -s "$ANDROID_SERIAL" push out/gpt-carve/gpt-tail.new /data/local/tmp/gpt-tail.new
-adb -s "$ANDROID_SERIAL" shell "dd if=/data/local/tmp/gpt-head.new of=/dev/block/sda bs=4096 skip=2 seek=2 count=2 conv=notrunc,fsync"
-adb -s "$ANDROID_SERIAL" shell "dd if=/data/local/tmp/gpt-head.new of=/dev/block/sda bs=4096 skip=1 seek=1 count=1 conv=notrunc,fsync"
-adb -s "$ANDROID_SERIAL" shell "dd if=/data/local/tmp/gpt-tail.new of=/dev/block/sda bs=4096 skip=4 seek=64041980 count=4 conv=notrunc,fsync"
 ```
+
+**旧的在线缩容与回写流程不可用。** `userdata-dual-carve.py` 新划分模式只生成离线 GPT 候选，不再输出回写命令。旧版仅以挂载点和块数调用 `f2fs-resize` 的方式已被拒绝；不能跳过缩容校验，直接回写候选或继续第 3 节。
+
+`f2fs-resize` 要求目标为实际块设备；探测或缩容前，必须确认打开的设备与 `/data` 所在文件系统的设备号一致。缩容前后须在同一个设备描述符上读取并核对两份 F2FS 超级块，确认文件系统实际缩小且未超出规划的分区上限。任何一步失败都应停止，不能以离线快照、候选 GPT 校验通过或单独的系统调用成功代替上述核验。
 
 如果工作目录里同时放了 `segment_info-before.txt` 且 `userdata-dual-carve.py` 报 `segments past new boundary` 退出，表示待划出区域对应的 f2fs 尾部主段里还有有效数据块，直接缩容会丢失这部分数据。遇到这种情况时，可以先在 Android 下清理 `/data` 空间后执行 `fstrim /data` 并等待 f2fs GC 腾空尾部主段再重新导出 `segment_info-before.txt`，也可以改用更小的 `--var-gib`（如 `--var-gib 48`）避开尾部占用，或在备份后格式化 `userdata` 再重新划分。
 

@@ -41,7 +41,7 @@
 | [G12](graphics.md) | 当前画布同龄对照已完成，可选画布待目标尺寸；资源库掉帧见 G27 | 条件待办 |
 | [G27](graphics.md) | 四线程未减少资源库三拍，融合缩放在宿主更慢。保留行绘制定时用于下一候选对照 | 待验收 |
 | [G29](graphics.md) | Wave 24（`53f78beb`）使开机 `max_queue_us` 降至 `3.4～4.3 ms`；Wave 32（`74e53185`）修复 `annibale_thread_launch_place()` `bound_processor` 竞态（`sched_prim.c:3053`），K90 默认 `launch_boost=1` + `cpufreq_park=1` 零 panic；Wave 26A～27 排除全部软件路径，将活跃射频 `1.280 s` `CH0_HELD_OFF_WR_ALL` 停顿收口为 SM8750 MPSS 硬件共存边界（仅余实卡 `nas_reg=1` 人工复核） | 待验收 |
-| [G35](graphics.md) | 键盘拖动最长交帧间隔为 233.8 ms，输入继续到达。工作队列锁与单帧的因果关系待核对 | 待验收 |
+| [G35](graphics.md) | 键盘拖动最长交帧间隔为 233.8 ms，输入继续到达。工作队列锁与单帧的因果关系待核对；桌面、设置、输入及字形回归见 §7 | 待验收 |
 | [G6](graphics.md) | 可清除纹理状态、清空重建和像素读回已通过 | 已归档 |
 | [G14](graphics.md) | 地图四模式缩略图恢复，`SnapshotService` 无绘制失败 | 已归档 |
 | [G32](graphics.md) | 天气详情页、10 日温标条与 `N3Oc3mtc4nlnlnl` 全黑；批 27 真机通过 | 已归档 |
@@ -65,7 +65,7 @@
 
 | 编号 | 问题 | 状态 |
 | --- | --- | --- |
-| [M1](multimedia.md) | 应用播放兼容与硬解会话恢复 | 待验收 |
+| [M1](multimedia.md) | 应用播放兼容、硬解会话恢复及同片源 GPU 负载对照 | 待验收 |
 | [M2](multimedia.md) | 持续流、DMA 和后摄亮度循环已有验收。仅余前摄有效照度阶跃及停流复验 | 待验收 |
 | [M24](multimedia.md#1-当前验证) | [#81](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/81) 冷热启动相机预览全黑。修正忙等待截止重试、重开旧帧和无效缓冲区处理，反馈机根因未确认 | 待验收 |
 | [M25](multimedia.md#1-当前验证) | [#88](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/88) 应用请求前摄后退出，和 #81 的系统相机黑屏分开验收 | 待定位 |
@@ -75,10 +75,10 @@
 | [M18（相机停止计数）](../analysis/2026-12-01-rca-m2-camera-ae-convergence.md#9-切换前摄后的用户态重启) | 工作线程退出后读取计数，双向切换与重复停止记录均通过 | 已验收 |
 | [M20](multimedia.md#3-已解决归档) | 王者荣耀大厅声音停止、开局卡死。插件 Codec 改为 4 声道后，大厅声音与训练营开局通过 | 已验收 |
 | [M19](multimedia.md#3-已解决归档) | 奇数尺寸的 10 位相机缓冲区漏写色度边缘。三个格式均已在 K90 按完整色度平面验证 | 已归档 |
-| [M3](multimedia.md) | 扬声器出声与音量控制：[#64](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/64)／[#9](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/9)／[#10](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10) 与 [#41](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/41) 已修复关闭；内核 `21740be0` 与用户态 `f392282` 补齐即时静音唤醒与 HAL 静音控制（Wave 14 K90 `level 0 tone 3` 通过），余人工听辨声道方向与归零静音 | 待验收 |
+| [M3](multimedia.md) | 扬声器出声与音量控制：[#64](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/64)／[#9](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/9)／[#10](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/10) 与 [#41](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/41) 已修复关闭；内核 `21740be0` 与用户态 `f392282` 补齐即时静音唤醒与 HAL 静音控制（Wave 14 K90 `level 0 tone 3` 通过），余人工听辨声道方向与归零静音，原有出声结果不覆盖断开蓝牙后的全局静音（见 §7） | 待验收 |
 | [M21](multimedia.md) | 冷启动进入桌面后音量条偶尔延迟出现 | 待排查 |
 | [M16](multimedia.md) | `s2d` 已验切入、切换无咔嗒。仅余近远点按对焦听感与 OIS 来源 | 待验收 |
-| [M6](multimedia.md) | 相机画质调校（人像模式属外部边界） | 待验收 |
+| [M6](multimedia.md) | 相机画质调校及静止时的焦距和方向稳定性（见 §7；人像模式属外部边界） | 待验收 |
 | [M7](multimedia.md) | 板级核对、条纹及 TFE2 单帧 RAW 已有记录。ISP 持续输出待重建旧诊断输入后验收 | 条件待办 |
 | [M10](multimedia.md#3-已解决归档) | 系统相机 1080p30 录像（[#34](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/34)）与实况照片（[#121](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/121)，`35835d26`/`c6f9206f`/`ad868bd` 默认 `apple_jpeg=1` + `1920x1440` Iris 硬件 AVC，Wave 23～25 K90 成对 `.HEIC`+`2.03 MB .MOV`、`enc_ok=210`、`dec_ok=31` 零错误）均已验收归档；多摄／HDR／AON 另作可选扩展 | 已归档 |
 | [M11](multimedia.md) | 当前 SLM 建管线冷／暖耗时已实测，实际派发及历史长等待的归属待验 | 待验收 |
@@ -107,9 +107,9 @@
 | [P13 RPMB](platform.md) | [#20](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/20) `v0.3.4` 修正 UFS RPMB 帧数限制，偶发无服务待原机冷启动日志复核 | 待验收 |
 | [P13 单卡升级](../analysis/2026-12-27-wave3-cellular-p66-ipa-audit.md#713-83-首次连接与重启复测2026-12-28) | [#83 原机复测](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/83#issuecomment-8138895033)通过。`v0.3.8-bb.1` 首次启动、重启与跨系统切换均正常 | 已归档 |
 | [P13 双卡](platform.md) | [#18](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/18)／[#20](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/20#issuecomment-7904150476) Wave 4 `856dac6a` 修复 UIM 槽位预配 TLV、热插拔状态清理与 `nas_sub >= 2` 隔离，待实卡双卡并发及换槽验收 | 待验收 |
-| [P5](platform.md) | 3 Mbaud 蓝牙耳机配对与 10 分钟 A2DP 播放、LE bit 40 裁剪、HFP／SCO 重写与 Wave 3 会话交接（`5c932a39`）已落地；余重启自动重连与实卡通话 HFP | 待验收 |
+| [P5](platform.md) | 3 Mbaud 蓝牙耳机配对与 10 分钟 A2DP 播放、LE bit 40 裁剪、HFP／SCO 重写与 Wave 3 会话交接（`5c932a39`）已落地；余重启自动重连、设备类型识别、断开后恢复与实卡通话 HFP | 待验收 |
 | [P7](platform.md) | 内核 `db28d4af` 暴露零隐私 P7 HCI 计数（Wave 14 K90 实测通过），余双路径外设可见性对照 | 待验收 |
-| [P8](platform.md) | SDP 2500／3000 mA、Stage 2 SC8585、`'CHLS'`、`#31` OTG 守卫、可选 Stage 3A 9 V PD（`0ab1744a`，默认 `chg_hv=0`）与 SPMI v7 重试（`df79f460`，Wave 14 `pmic_adc5=2` 通过）已合入；余低电量全程与 9 V 适配器验收 | 待验收 |
+| [P8](platform.md) | SDP 2500／3000 mA、Stage 2 SC8585、`'CHLS'`、`#31` OTG 守卫、可选 Stage 3A 9 V PD（`0ab1744a`，默认 `chg_hv=0`）与 SPMI v7 重试（`df79f460`，Wave 14 `pmic_adc5=2` 通过）已合入；余低电量全程、9 V 适配器与电量显示验收（见 §7） | 待验收 |
 | [S8](platform.md) | 原生 USB 设备模式：Wave 15～25 在 K90 通过 D0／R1／D1／D2-Full（`bd24e0ef` `rc=0`）与 Stage D4 `AnnibaleControl` USB 页冷启开关可用（`145bc8e`，120/120 FPS），合入 Stage D3 持久可选模式（`01547d23`），维持默认 `annibale_usb=0`。[启动保护](../analysis/2026-10-25-usb-recovery-lessons.md#42-持久模式启动保护)待真机验证正常枚举、拔线取消及超时退回 | 待验收 |
 | [P9](platform.md) | 面板休眠、整片睡眠与 `syssleep=1`（`d1e68d09`，K90 Round 2B `sys_sleep_arm=1` 零 panic）已落地；余拔线物理按键唤醒与系统休眠长测 | 待验收 |
 | [P10](platform.md) | PMIC ADC5 板温（`2aff30d1`/`df79f460`）、`THERMALMONITORD=1` 与 UFS `TN0n` 存储温度（`0ab1744a`/`58e9c59`，Wave 14 K90 `ufs_temp` `52.0 C` 与 `"NAND CH0 temp"` 注册通过）已落地；余高温原生限频动作验收 | 待验收 |
@@ -121,7 +121,7 @@
 | [P17](platform.md) | 隔空投送默认启用并验收与 Mac 双向传图，Iris 镜像至 Mac／电视通过，无服务 AWDL 离信道 ROC 清零；余首次超时、大文件直连速度与投屏延迟 | 待验收 |
 | [P18](platform.md) | USB 当次 UTC 与越界年份拦截已验；余无 USB 独立上电、联网 NTP 校时及跨重启保持 | 待验收 |
 | [P19](platform.md) | 背光板温采样（`289163f7`）与 DPU 12.0 硬件 PCC 矩阵（`92b04761`）已落地；Wave 27A～32（`4c88e4f6`/`44df1c2`）K90 实测 `266` 次 `DSPP_{0,1}` 写入零闪烁并将 `fb_pcc` 默认开启；余 HBM 温控限幅、原生 DCS 渐变与逐帧 EDR 契约 | 待验收 |
-| [P20](platform.md) | APFS 卸载阻塞已修，USB 载荷重启交回 loader 通过；余独立启动关机与自动复位重入验证 | 待验收 |
+| [P20](platform.md) | 独立启动滑动关机后，转圈约 30 秒、返回桌面再转圈。需与已通过的 USB 载荷重启分开验收 | 待验收 |
 | [P22](platform.md) | 翻页功耗降至 3.1～3.3 W，Wave 3 合入 TSENS／P22 诊断（`c27e664f`）；余当前日常载荷固定起始温度基线复测 | 待验收 |
 | [P23](platform.md) | 息屏整片睡眠平均 0.29 W，[#37](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/37) 已关闭；Wave 4 `29f6504e` 合入 DDR LDO 休眠（K90 验证 `ddr_sleep_mode=12`）与空闲唤醒收敛，Track I6 `32ac7bdc` 降低麦克风唤醒；余 Wi-Fi 下 DDR 休眠长测与后台唤醒继续收敛 | 待验收 |
 | [P4](platform.md) | 单台 K90 跨两轮地址、关联和路由已验；余两台同网对照 | 条件待办 |
@@ -249,7 +249,11 @@
 | P14 传感器 | [P14](../analysis/2026-12-01-rca-p14-sensors-last-mile.md)已用真机 A/B 确认正式 Data 清单重复会阻止采样，恢复单份后取得样本。待验实际光照、遮挡、运动和原生客户端。 |
 | P13 原厂预配 | [P13 原厂预配归因](../analysis/2026-12-01-rca-p13-baseband-sahara-sbl.md#9-插卡状态nas-解析与后续验收)。订阅选择及预配候选仍隔离。只读槽位映射已确认，原厂订阅启用决定及首次 GW 绑定仍缺同机同卡的获准时间线。 |
 | P13 注册与附着 | [卡 1 单次预配](../analysis/2026-12-01-rca-p13-baseband-sahara-sbl.md#一次性主-gw-预配)：USIM 就绪，两次报告 5G 注册；冷启动后主订阅绑定未保留。待核对开机订阅启用决定、持续注册及附着，WDS 保持关闭。 |
-| M1 硬解恢复 | [M1 硬解恢复](../analysis/2026-12-01-rca-m12-software-decode.md)中，受控拒绝后可停流、关闭并新开会话。原应用及同会话换尺寸仍待验收。 |
+| M1 硬解恢复 | [M1 硬解恢复](../analysis/2026-12-01-rca-m12-software-decode.md)中，受控拒绝后可停流、关闭并新开会话。输入准备或提交失败后，重试应再次携带未送达的参数集。原应用、同会话换尺寸及解码负载仍待验收。 |
+| G35 交帧与字形 | 用同一刷新率分别测桌面翻页、设置滚动、键盘与数字小键盘的交帧间隔 P99、最长间隔和输入到显示延迟。离线模拟中，四层栅栏都未完成时原先累计等待 2,000 ms，之后仍会读取未完成的像素。现在整帧（含沿用图层）与前帧翻转检查共用 500 ms 的 GPU 等待预算，未完成只退回该帧并禁止空闲重绘。另有一条独立路径：只剩最后一帧且前次翻转无确认，模拟 64 轮仍无法退出。现从开始等 GPU 起计 700 ms，获取显示锁、恢复刷新和重试时都沿用同一截止时间，预估刷新和最后一次轮询也不得另加等待。失败时只退当前帧，唤醒等待者，让看门狗继续检查前一次翻转。模拟中若拿到锁时已耗时 717 ms，不再追加原先的 40 ms 等待。截止时间不能抢占锁或调度器，以上均非实测 P99。另测图集邻区写入后无旧像素。用合成文本对比 `m 0 8`，不要记录真实输入。 |
+| M3、P5 音频回切 | 分别在媒体播放、锁屏与通话中断开蓝牙。核对音量和静音、外放、铃声、听筒、免提双向切换；首段声音不可串到另一出口，不可重放上次的音频。蓝牙设备类型是否自动识别另验。 |
+| M6、P14 静止预览 | 近景与远景各自静置，核对连续对焦未在机械限位锁糊，正常点按、转动设备仍可调焦和换向。短暂断采后的单帧反向样本不应翻转画面。 |
+| P8 电量显示 | 冷启动、充电切换和唤醒时，区分首个有效读数、真实零电量和无效样本。分别验收状态栏、健康页与有非零观察区间的用量页；离线采样和合成 PowerLog 结果不能证明系统已生成用量历史。 |
 | M18 相机停止计数 | [M18 停止计数](../analysis/2026-12-01-rca-m2-camera-ae-convergence.md#9-切换前摄后的用户态重启)。用户态 `fb18bbd` 修复停止日志中的诊断帧计数，宿主通过，现行离线发布包已包含修复。真机双向切换与重复停止记录已通过，历史进程重启的首因仍待查。 |
 | UX-08 全屏 | [红果横屏](../analysis/2026-12-01-rca-m12-software-decode.md#12-红果全屏与横向-framebuffer-分配)。旧隔离候选四角读回通过，留机检查失败。内核 `43716cde` 修复 resolve 生命周期并补宿主回归。现行候选与对照均通过静默冷启动，原应用横屏交互仍待验收。 |
 | P19 开机亮度 | [P19 开机亮度抖动](../progress/2026-11-27-batch8-opening.md#5-b5r24-判决11-27-凌晨flipwd13-组合轮)按 `b5r24` 原场景及交互验收关闭，现行内核保留修复。硬件渐变与 HBM 按 P19 跟踪。 |
