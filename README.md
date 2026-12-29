@@ -2,6 +2,8 @@
 
 <div align="center">
 
+**简体中文** · [English](README.en.md)
+
 **[适配进度](#1-适配进度)　·　[使用前必读](#2-使用前必读)　·　[开发指南](docs/development.md)　·　[问题反馈](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/issues/new/choose)　·　[上游与许可](#4-上游与许可)**
 
 </div>
@@ -12,7 +14,7 @@
 
 **[当前公开版：v0.3.5-preview.6](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale/releases/tag/v0.3.5-preview.6)**　[逐项核查](docs/progress/2026-12-28-issue-coverage.md)　[更新日志](CHANGELOG.md)
 
-公开预览版仅含源码和验证记录，不含刷机包。本分支已整合上游 [v0.3.9](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/tag/v0.3.9)。新代码未发布；[核查记录](docs/progress/2026-12-28-issue-coverage.md)区分上游设备反馈、分支离线回归与实际手机验收。
+公开预览版仅含源码和验证记录，不含刷机包。本分支已整合上游 [v0.3.11](https://github.com/iola1999/hackios-redmi-k90-annibale/releases/tag/v0.3.11) 及红魔 `nx789j-hakios-ios26` 移植特性。新代码未发布；[核查记录](docs/progress/2026-12-28-issue-coverage.md)区分上游设备反馈、分支离线回归与实际手机验收。
 
 > [!WARNING]
 >
@@ -25,12 +27,12 @@
 | 模块 | 本次源码与离线验证重点 | 仍需单独验收 |
 | --- | --- | --- |
 | 蜂窝 | 上游 #83 修复等待基带关键服务就绪，补充重启期间旧响应回归 | 不同 SIM、弱网、连续切换系统后的驻网与通话 |
-| 显示与视频 | 依据实际可用图层决定遮挡，保留色彩范围、编解码切换与照明控制 | 短视频浮层、高频闪烁和 #78/#84 实体屏中缝 |
-| 相机 | 开停重试、旧帧清理、无效帧过滤和手电筒与前后摄切换 | #81 冷开、热开、切前后摄与拍摄；#88 其他应用调用前摄后退出 |
-| 性能与电量 | 纹理等待失败可重试，减少多余唤醒，保留电量、温控、传感器和亮屏统计 | 同温、同亮度下的流畅度、温升、待机与实际续航 |
-| 无线与音频 | 兼顾扫描取消、蓝牙重开、麦克风采样与播放中断恢复 | 首次接入、蓝牙耳机通话和 Siri 输入输出 |
-| 引导与文件 | 启动头读取失败不作有效判定，校验共享块、写入回退与根目录元数据 | POCO 启动黑屏、相册与文件分享、真实存储介质 |
-| 系统与连接 | 支持可选原生 USB 设备模式、枚举超时保护和主机端传输校验 | USB 外设兼容性；#79 录入、#87 锁屏解锁和 #68 第三方验证为不同场景 |
+| 显示与视频 | 单通道 10-bit 视频+UI 合成、依据实际可用图层决定遮挡、色彩范围与照明控制 | 短视频浮层、高频闪烁和 #78/#84 实体屏中缝 |
+| 相机 | 开停重试、旧帧清理、无效帧过滤、PDAF/方向稳定与手电筒切换 | #81 冷开、热开、切前后摄与拍摄；#88 抖音前摄闪退 |
+| 性能与电量 | Wave-50..74 CPU/SSBS2/TLBI、6 级温控、Metal 后台清理、电量计与亮屏统计 | 同温、同亮度下的流畅度、温升、待机与实际续航 |
+| 无线与音频 | Wi-Fi 缓存扫描、蓝牙重开、A2DP 断开后外放与音量恢复、麦克风采样 | 首次接入、蓝牙耳机通话和 Siri 输入输出 |
+| 引导与文件 | 动态 256G/512G/1T 容量规划、在线 APFS 扩容、FPFS/MTP 协议与根目录校验 | 真实存储介质、DWC3 MTP Bulk 端点联调 |
+| 生态与权限 | 上游 v0.3.10/v0.3.11 ACM KofN VPN、RootHide `.jbroot`、Control 双语与零虚拟机 Apple ID/App Store/iCloud/APNs/Self-2FA 移植 | macOS arm64e 整机编译与 K90 真机实测 |
 
 ### 电池与亮屏面板
 
@@ -53,7 +55,7 @@
 - [文档索引](docs/README.md) · [架构总览](docs/plan/architecture.md) · [待办与候选](docs/backlog/README.md) · [源码构建](docs/development.md)
 - [主机测试与设备协作](docs/plan/debugging-and-collaboration.md) · [真机测试手册](docs/plan/device-test-playbook.md) · [自动化工具](tools/k90auto/README.md) · [K90Remote](tools/k90remote/README.md)
 
-主仓用 Git 子模块固定[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland)的具体提交，TrollStore 指针跟随上游 `0dc765e`。GitHub 自动生成的源码压缩包不含子模块。开发时请用 `git submodule status` 核对三个指针，不要将独立分支的最新提交混合打包。
+主仓用 Git 子模块固定[内核](https://github.com/LaokeQwQ/hackios-xnu-kernel)和[用户态](https://github.com/LaokeQwQ/hackios-xnu-userland)的具体提交，TrollStore 指针跟随上游 `a9c3daf`。GitHub 自动生成的源码压缩包不含子模块。开发时请用 `git submodule status` 核对三个指针，不要将独立分支的最新提交混合打包。
 
 离线复测可从[本版逐项记录](docs/progress/2026-12-28-issue-coverage.md)选择用例。当前整合没有新的公开标签。
 
@@ -70,7 +72,7 @@
 | XNU 与驱动 | Apple、OOSEX GANG、[iola1999 / hackios-xnu-kernel](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale) 及贡献者 | [APSL 2.0](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale/blob/2e41e14988f7c60a456a567a0230074489e6ae61/LICENSE) · [第三方声明](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale/blob/2e41e14988f7c60a456a567a0230074489e6ae61/NOTICES.md) |
 | 用户态适配 | OOSEX GANG、[iola1999 / hackios-xnu-userland](https://github.com/iola1999/hackios-xnu-userland-redmi-k90-annibale) 及贡献者 | [原创代码 MIT](https://github.com/iola1999/hackios-xnu-userland-redmi-k90-annibale/blob/760a3f55235d6cf60196b2ab2c392d435b7e216b/LICENSE) · [第三方许可](https://github.com/iola1999/hackios-xnu-userland-redmi-k90-annibale/blob/760a3f55235d6cf60196b2ab2c392d435b7e216b/README.md) |
 | UEFI | [Project Silicium](https://github.com/Project-Silicium) 的 Mu-Silicium 与 [K90 适配](https://github.com/iola1999/hackios-mu-silicium) | [BSD-2-Clause](https://github.com/iola1999/hackios-mu-silicium/blob/k90-port/LICENSE) |
-| TrollStore 子模块 | opa334（Lars Fröder）及贡献者，iola1999 移植 | [MIT 及部分文件 BSD-4-Clause](https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/0dc765e9e8b1df3e836ae47022fdc80a96f87ce9/LICENSE) |
+| TrollStore 子模块 | opa334（Lars Fröder）及贡献者，iola1999 移植 | [MIT 及部分文件 BSD-4-Clause](https://github.com/iola1999/TrollStore-redmi-k90-annibale/blob/a9c3daf68c9b353ed3d8ff08c7750c3d5d431679/LICENSE) |
 
 本分支由 [LaokeQwQ](https://github.com/LaokeQwQ/hackios-redmi-k90-annibale) 维护。顶层原创文档、脚本和本分支新增的[标志 SVG](assets/brand/k90.svg)（[PNG](assets/brand/k90.png)）与封面采用 [MIT 许可证](LICENSE)。分发副本或实质性部分时须保留原版权和许可声明。该许可不替代子模块、第三方代码、系统文件、固件或商标各自的授权。
 

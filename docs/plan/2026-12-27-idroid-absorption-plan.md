@@ -112,6 +112,12 @@ Wave 27 对 `annibale_modem*`、`annibale_ipa*`、`AnnibaleBaseband.cpp`、`anni
 
 Wave 32 内核 `74e53185` 对齐 XNU `sched_vm_group` 语义，仅在 `removed == TRUE` 或严格静止的 `TH_WAIT` 状态下写入 `bound_processor`，并在 `test-annibale-launch-boost.py` 补充 9 组 ASan+UBSan 与 XNU 12377 `arm64` 编译回归；Wave 32 K90 纯默认启动连续启动多应用与滑动复测零 panic、零崩溃、零 GPU／APFS 错误，空闲回落 `cpufreq_parked=0x35`。
 
+### 4.7 iDroid v0.13.0 图形与显示对照
+
+[离线验证](../analysis/2026-12-27-idroid-reference-review.md#9-k90-离线实现与验收范围2026-12-28)和 [K90 对照](../analysis/2026-12-27-idroid-reference-review.md#10-k90-真机对照2026-12-28)覆盖界面滑动、设置启动打断、片上渲染、临时颜色附件、视频合成和管线清理。未对齐纹理继续按逻辑分配和内核页尾判定，符合条件时交给驱动选择渲染模式。双 BGRA 的 `fb_planes=1` 已验证图层独立更新和切回单层，默认策略需结合实屏和静态功耗决定。相机服务的内存超限另查退出原因与资源占用。
+
+[缩放与预热改动](https://github.com/iola1999/hackios-xnu-kernel-redmi-k90-annibale/commit/d1150aaf8713325f1edd843ca12243d4b26262b1)已合入内核仓，仍需同温度复测滚动，并复验跨开机写入和控制中心首次开合。见 [G55～G57](../backlog/graphics.md#2-显示完成与性能)。
+
 ## 5. 明确排除项与原因
 
 与 [iDroid 参考对照 §6](../analysis/2026-12-27-idroid-reference-review.md#6-不建议照搬的部分) 保持一致，以下四类机制在本波与后续批次均明确排除，不得合入任何子模块。

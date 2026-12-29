@@ -129,7 +129,7 @@ struct acm_cmd_header {
 - **序列化参数表**（`sub_1B235FCB0`）：`u32 count` 后紧跟 `count` 项 `{ u32 type; u32 size; u8 data[size]; }`。
 - **Passphrase 凭证**（`LibCall_ACMCredentialSetProperty` `0x1b24b6838`，`type == 2`）：偏移 `+0x00` 为 `u32 type(2)`，`+0x1C` 为 `u32 data_size`，`+0x20` 为 `u32 purpose`（属性 201），`+0x24` 为 `u32 len`，`+0x28` 为 `len` 字节密码明文（属性 200）。
 - **策略名映射**（`+[LACACMHelper acmPolicyForPolicy:]` `0x1b235f2b0`）：`1` → `DeviceOwnerAuthenticationWithBiometrics`，`2` → `DeviceOwnerAuthentication`，`1023` → `DeviceOwner`，`1025` → `LBDeviceOwnerAuthentication`，`1026` → `BiometricRatchetAuthentication`。
-- **Requirement 树**（`DeserializeRequirement` `0x1b235c734`、`Util_AllocRequirement` `0x1b235c190`）：每个节点头为 `{ u32 type; u32 state; u32 priority; u32 payload_len; }`（`state == 2` 表示满足，`1` 表示未满足）。组合节点 `Or(4)`/`And(5)` 后接 `u32 child_count` 及子节点；`KofN(7)` 后接 `u32 k` + `u32 child_count` 及子节点。叶节点载荷长度：`1`（PasscodeValidated）为 4B，`2`（PassphraseEntered）为 136B，`3`（BiometryMatched）为 221B，`26`（Ratchet）为 28B。
+- **Requirement 树**（`DeserializeRequirement` `0x1b235c734`、`Util_AllocRequirement` `0x1b235c190`）：每个节点头为 `{ u32 type; u32 state; u32 priority; u32 payload_len; }`（`state == 2` 表示满足，`1` 表示未满足）。类型 4 和 5 后接 `u32 child_count` 及子节点。创建本机认证界面时，复合条件使用 [`KofN(7)`](2026-12-27-wave3-p15-second-finger-and-app-auth-audit.md#63-修复与回归范围)，后接 `u32 k` + `u32 child_count` 及子节点。叶节点载荷长度：`1`（PasscodeValidated）为 4B，`2`（PassphraseEntered）为 136B，`3`（BiometryMatched）为 221B，`26`（Ratchet）为 28B。
 - **环境变量映射**（`LACSecureStorage::_acmVariableForKey:` `0x1b2358508`）：`key: 7`（DTO 开关）对应 `var = 0x2b`（43）；`LACSecureStorage::_variable:completionHandler:`（`0x1b23cf2dc`）收到 `-7`（未设置）时正常返回 `(nil, nil)`，等价 DTO 关闭。其余映射为 `1->0xd, 3->0x25, 4->0x26, 6->0x29, 11->0x2e, 12/14->0x33, 15->0x32, 16->0x34, 17->0x35, 18->0x36, 19->0x37, 20->0x3c, 22->0x3e, 23->0x3f, 24->0x43, 25->0x3d, 1001->0x2a`。
 - **`ACMSEPControl` Ratchet 载荷**：`+{LACACMHelper}` 调用时载荷前 12 字节为 `{ u32 cmd, u32 sub, u32 flags }`：
   - `{ 1, 2, 0 }`（12B，`ratchetStatusWithConfig:` `0x1b23b28ac`）：`LACDTORatchetSEPStateParser` 直接从返回 `NSData` 偏移 `[0x00..0x38)` 读 56B config（`0x1b23ae000`），从 `[0x100..0x14B)` 读 75B status（`0x1b23ae044`），最小总长 `0x14B`（331 字节）。status 内 `+0x00` 为 `u32 state`（`0` 为 NotStarted，`1..4` 映射为 `1..4`），`+0x4A` 为 `u8 grace_state`（`3` 表示 `LACDTOGracePeriodState.nullInstance`）。
@@ -223,6 +223,47 @@ struct acm_cmd_header {
 `12377-s33-aks13` 在系统 keybag 状态变化后发送 IOKit 事件，首次解锁另发首次解锁事件。宿主测试覆盖普通锁屏、重复锁屏、空密码拒绝及正确密码解锁。
 
 `reuse-aks13-quiet` 启动时加载已保存的系统 keybag 并停在锁屏，启动参数和两卷与上一轮一致。用户确认本轮各项功能正常。`aks13-state.log` 中两次 `selector=0x8` 均返回 `rc=0x0 state=1`，首次 `changed=1`，重复锁定 `changed=0`。此轮未单独计时验证非零密码宽限期。
+
+### 12.3 关闭密码时连续输入两次
+
+2026-12-29，K90（23G90）从无密码状态设置临时密码，在同一个「触控 ID 与密码」详情页直接关闭。两次输入都发生在确认关闭之后。期间没有重新进入设置，`Preferences`、`coreauthd` 和 `LocalAuthenticationUIService` 的进程号未变。
+
+| 设备时间 | 操作与结果 |
+|---|---|
+| 00:42:31 | 设密后页面显示「关闭密码」，`has_pin=1` |
+| 00:43:50 | 点击关闭并确认后，全屏显示「输入 iPhone 密码」，用途为「关闭密码」 |
+| 00:44:54～00:45:22 | 第一次验证结束，`has_pin=1`。底部弹出「输入当前密码」 |
+| 00:45:57～00:45:58 | 第二次输入后页面恢复为「打开密码」，`has_pin=0` |
+
+23G90 的设置在 `0x2688b5c88` 启动密码移除流程。`LAPSPasscodeChangeControllerProvider`（`0x23f662c78`）分别创建操作授权器和处理旧密码的界面。两步用途如下。
+
+1. **操作授权。** `_authorizePasscodeRemovalWithCompletion:`（`0x23f64d51c`）调用 `LARatchet`。`LACDTORatchetManager` 在 `0x1b237d0a0` 评估策略 1026，`LACACMHelper` 在 `0x1b235f430` 将其映射为 `BiometricRatchetAuthentication`。对内核 `a9c6dc3b` 的宿主测试表明，新上下文中已设密且没有凭据时，[MiniACM](../../hackios-xnu-kernel/xnu/files/iokit/Kernel/MiniAppleCredentialManagerBio.h#L197) 对该策略返回未满足的密码要求，允许或禁止生物识别时结果相同。首次实测未取得该屏的实时策略编号。第 12.5 节记录了后续对照。
+2. **移除旧密码。** 移除控制器在 `0x23f662e14` 按 `hasPasscode` 决定是否索取旧密码，随后跳过新密码输入。设置只传入标题和提示语。`_shouldInjectOldPasscode`（`0x23f669dbc`）没有收到可用的旧密码，控制器进入 `fetchOldPasscode:completion:`。验证后由 `MCProfileConnection changePasscodeFrom:to:skipRecovery:outError:` 完成更改。第一次授权成功本身没有移除密码。
+
+此处 `MCPasscodeManager isPasscodeSet`（`0x1a93d3f60`）调用 `MKBGetDeviceLockState(NULL)` 查询默认设备。[未设密码时 VPN 误弹密码框](2026-12-27-wave3-p15-second-finger-and-app-auth-audit.md#64-未设置密码时仍出现密码输入框)涉及移动用户句柄查询失败。现有结果不支持用该查询失败解释关闭密码时的两步输入。原装 iPhone 在相同安全设置下是否出现第一屏，仍需对照。
+
+本地记录在 `docs/analysis/local/2026-12-29-s39/`。界面标题见 `ui08.json`、`ui10.json`、`ui14.json` 和 `ui16.json`，状态见 `after-set.json`、`after-first-settled.json` 和 `after-second.json`。宿主对照见 `policies.py` 和 `policies.log`。
+
+### 12.4 操作授权和设备密码的要求类型
+
+23G90 的 `ModuleACM` 在 `0x3bf4` 将类型 1 交给密码验证机制。在 `0x3c54` 至 `0x3c78`，只有策略 1026 下的类型 26 和 27 会创建 `MechanismRatchet`。`Util_AllocRequirement` 的跳转表（`0x5bf0`）将类型 26 分派到 `0x1d93c`，结构包含 16 字节头和 28 字节 `ACMRequirementDataRatchet`。类型 27 另指已确认的生物识别匹配。
+
+共享缓存中的 `MechanismRatchet` 在 `0x23f61e2d8` 查询当前安全延迟状态。类型 26 对应 `_shouldAddRatchetCredential`（`0x23f61ea64`），类型 27 对应 `setHandlingBiometryMatchConfirmedRequirement:`（`0x23f61e774`）。`MechanismRatchetFlow shouldFinishSuccessfullyWithoutUI`（`0x23f627364`）分别检查开始延迟、倒计时和宽限期，三项都无需显示时才允许静默完成。这个判断由系统执行，移除密码仍依赖旧密码验证。静态记录见本地 `docs/analysis/local/2026-12-29-s39/` 下的 `module.asm`、`mechmap` 和 `calls.py`。
+
+### 12.5 关闭密码的策略对照
+
+2026-12-29，使用同一套 23G90 启动卷、根盘和启动参数。第一轮内核 `ad903daaa81e894a` 已包含[移动用户状态查询修复](2026-12-27-wave3-p15-second-finger-and-app-auth-audit.md#69-移动用户读取设备状态)，仍能复现两次输入。临时日志只记录策略类别、预检标志、要求类型和返回状态。系统读取失窃设备保护配置 `0x2b` 返回 `-7`（未设置）。
+
+| 操作 | 真机观察 |
+|---|---|
+| 未设密码时打开密码 | 策略 1026 预检已满足，进入设置新密码的界面 |
+| 设置密码后直接关闭 | 同一策略返回未满足的类型 1，出现全屏「输入 iPhone 密码」 |
+| 全屏验证通过 | 策略 1026 复查已满足，密码仍有效，随后弹出「输入当前密码」 |
+| 在底部输入旧密码 | 未新增策略 1026 检查，页面变回「打开密码」，系统确认已无密码 |
+
+第二轮内核 `3d46f5da32afb465` 只改为发出未满足的类型 26，未处理系统的完成回调。策略 1026 连续三次预检均未满足，设置返回详情页，密码仍有效。23G90 的 `MechanismRatchet` 在 `0x23f61e49c` 至 `0x23f61e4a4` 调用 `addCredential:scope:error:`，类型为 22，作用域为当前上下文。复查必须读取这个结果。
+
+本地记录见 `docs/analysis/local/2026-12-29-s39/` 下的 `observe29/22-click-set.json`、`observe29/28-confirm-close.json`、`observe29/30-after-full.json`、`observe29/32-lower-done.json`、`ratchet29/11-preflight.json` 和 `rat-b-failure.json`。
 
 ## 13. S34 闲置时反复要求输入设备密码
 

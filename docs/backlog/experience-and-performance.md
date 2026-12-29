@@ -22,7 +22,10 @@
 | [G51](graphics.md#1-渲染与资源契约) | [#70](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/70#issuecomment-8140457331) 原反馈者在 bb.1 复测抖音与红果约半小时未再闪烁。本分支新增缺失图层的遮挡顺序回归。[#82](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/82) 高频闪烁仍缺同片复测 | 待验收 |
 | [G52](graphics.md#3-已解决归档) | [#71](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/71) 顶层 `c0b5d8b` 将 `PosterBoard` 迁至 `LaunchAngels` 消除重复黑色视图，合入 `0ab1744a`/`58e9c59`/`2461816` 视图别名与单面深度／模板掩码；Wave 15 `metal-contracts-probe` 8/8 通过，Wave 21 K90 锁屏编辑器全彩渲染正常（108/120 FPS、零 GPU 故障），GH `#71` 已关闭 | 已归档 |
 | [G53](graphics.md#3-已解决归档) | [#76](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/76) 半屏视频遮挡评论标题。两层 BGRA 组合已在 K90 展开、滚动、收起评论复验 | 已归档 |
-| [G54](graphics.md#1-渲染与资源契约) | [#78](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/78) 的初相与右管线顺序修订未消除所有接缝，[#84](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/84) 在 bb.1 仍反馈实屏中缝。8/10 位跨列采样测试仅验证计算连续性 | 待定位 |
+| [G54](graphics.md#1-渲染与资源契约) | 跨应用实体屏中央竖缝 [#78](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/78) 在 [#84](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/84) 的 `v0.3.8-bb.1` 实屏复测中仍可见 | 待定位 |
+| [G55](graphics.md#2-显示完成与性能) | 双 BGRA 硬件合成已验证图层更新和锁存，待实拍缩放边缘及核对静态功耗 | 待验收 |
+| [G56](graphics.md#2-显示完成与性能) | 桌面空闲时相机服务反复建管线，转入非活跃状态时内存占用超限 | 待定因 |
+| [G57](graphics.md#2-显示完成与性能) | 首次建管线与预热。待核对跨开机回放及控制中心长帧 | 待验收 |
 | [G42](graphics.md#3-已解决归档) | 从桌面打开设置或 PiliPlus 后画面变白、上滑手势时变暗：已关闭 EDR 余量修复，`reuse-edroff` 轮桌面与应用帧亮度一致；恢复 EDR 的逐帧同步亮度契约见 P19 | 已归档 |
 | [G40](graphics.md#3-已解决归档) | PiliPlus 播放入口 ES3 context 失败与 media_kit 强解包闪退已修复；`g40p6` 播放、音频计数、暂停恢复和退出通过，无新增 `Runner` 崩溃 | 已归档 |
 | [G39](graphics.md#3-已解决归档) | [PiliPlus 文字与图标空白](../analysis/2026-12-14-rca-g39-impeller-binning.md)已在默认硬件分箱下修复。 | 已归档 |
@@ -67,8 +70,8 @@
 | --- | --- | --- |
 | [M1](multimedia.md) | 应用播放兼容、硬解会话恢复及同片源 GPU 负载对照 | 待验收 |
 | [M2](multimedia.md) | 持续流、DMA 和后摄亮度循环已有验收。仅余前摄有效照度阶跃及停流复验 | 待验收 |
-| [M24](multimedia.md#1-当前验证) | [#81](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/81) 冷热启动相机预览全黑。修正忙等待截止重试、重开旧帧和无效缓冲区处理，反馈机根因未确认 | 待验收 |
-| [M25](multimedia.md#1-当前验证) | [#88](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/88) 应用请求前摄后退出，和 #81 的系统相机黑屏分开验收 | 待定位 |
+| [M24](multimedia.md#1-当前验证) | 抖音扫一扫取景黑屏（[#81](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/81) 冷热启动相机预览全黑已修忙等待与无效缓冲区处理，反馈机根因待确认） | 待定因 |
+| [M25](multimedia.md#1-当前验证) | [#88](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/88) 抖音登录刷脸闪退 | 待定因 |
 | [M22](multimedia.md#1-当前验证) | [#72](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/72) 用户态 `58e9c59` 修复 Bayer 边界色度与内存不足回退，GH `#72` 已关闭；余系统相机前后摄切换与音画同步复核 | 待验收 |
 | [M23](multimedia.md#3-已解决归档) | [#77](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/77) 用户态 `fc3c675` 补齐 `iris_sps_geometry_ok()` 前置准入与多数组 `hvcC` 解析，Wave 14 K90 `FormatSwitch` 18/18 `W12SW` 通过 `check.py`（`verified=96`），GH `#77` 已关闭 | 已归档 |
 | [M18](multimedia.md) | 切换前摄后桌面与相机进程重启 | 待验收 |
@@ -126,7 +129,7 @@
 | [P23](platform.md) | 息屏整片睡眠平均 0.29 W，[#37](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/37) 已关闭；Wave 4 `29f6504e` 合入 DDR LDO 休眠（K90 验证 `ddr_sleep_mode=12`）与空闲唤醒收敛，Track I6 `32ac7bdc` 降低麦克风唤醒；余 Wi-Fi 下 DDR 休眠长测与后台唤醒继续收敛 | 待验收 |
 | [P4](platform.md) | 单台 K90 跨两轮地址、关联和路由已验；余两台同网对照 | 条件待办 |
 | [P6](platform.md) | 内核 `db28d4af`/`c5342adc` 补齐转储跳过超时、满环 IBS 解析、pin 唤醒竞态与 `mhi_pcie` 早退清理，用户态 `fe5d140` 将 `bluetool` 等待封顶 25 s（Wave 14 K90 零异常）；余真实转储恢复与长时 IBS 时序 | 待验收 |
-| [P15](platform.md) | 锁屏防误触、熄屏按压解锁与四款指纹样式（`4092f6e`）已通过真机复测；Wave 3 合入 `bkdm1` 目录重载／回滚（`3a2e900`）与 `MiniACM`／`MiniAKSRefKey` 生物认证 ACL（`5c932a39`）；余拔线深睡功耗、取消追加验证与应用内生物认证。[#87 锁屏匹配](../analysis/2026-12-25-touchid-feasibility.md#12-aks-v2-锁屏与指纹匹配回归)宿主回归成功，待实机核对重复锁屏和宽限期内首次匹配 | 待验收 |
+| [P15](platform.md) | [预留固件内存](../analysis/2026-12-25-touchid-feasibility.md#1016-开机预留指纹固件内存)后，取消录入可正常断电，机主已完成首枚指纹录入。锁屏防误触、熄屏按压解锁与四款指纹样式（`4092f6e`）已通过真机复测；Wave 3 合入 `bkdm1` 目录重载／回滚（`3a2e900`）与 `MiniACM`／`MiniAKSRefKey` 生物认证 ACL（`5c932a39`）；余拔线深睡功耗、取消追加验证与应用内生物认证。[#87 锁屏匹配](../analysis/2026-12-25-touchid-feasibility.md#12-aks-v2-锁屏与指纹匹配回归)宿主回归成功，待实机核对重复锁屏和宽限期内首次匹配 | 待验收 |
 | [P24](platform.md#3-已解决归档) | 自动锁定与空闲定时器；真机空闲熄屏及连续交互通过 | 已归档 |
 | [P21](platform.md#3-已解决归档) | Wi-Fi 主动关联成功，断开后约 6 秒自动重连 | 已归档 |
 | [P33](platform.md) | 亮屏黑屏与拔线复位：[#63](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/63) 已关闭，Wave 3 合入暗拍控制台合并（`5711ac76`）与 CTL 限流（`34c85ad7`），三次唤醒与 USB 休眠通过，余拔线 30 分钟长测与 `#62` 锁超时核对 | 待验收 |
@@ -139,12 +142,14 @@
 
 | 编号 | 问题 | 状态 |
 | --- | --- | --- |
-| [S38](../analysis/annibale-uefi-build.md#7-poco-f8-pro-的启动镜像与槽位识别2026-12-28) | [#80](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/80#issuecomment-8131756529) 全球版 POCO F8 Pro 临时引导黑屏，手工重封 v3 后无法从菜单切回 Android。三种格式的宿主合成、识别和拒写检查成功，待验 POCO 临时引导、驻留双向切换和 K90 v1 回归。Companion 拒绝截短或执行失败的启动头读取，仍需独立验收设备切换 | 待验收 |
+| [S40](system.md#1-当前批次) | [关闭密码时连续输入两次](../analysis/2026-12-19-s33-passcode-ratchet.md#123-关闭密码时连续输入两次)。已在同一设置页复现，首次授权的触发条件待核对 | 🔍 未验证/待确认 |
+| [S39](system.md#1-当前批次) | [#90](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/90) 第三方 VPN 新建配置失败。仅设密码时，[测试应用](../analysis/2026-12-27-wave3-p15-second-finger-and-app-auth-audit.md#67-补齐容量统计后的真机回归)已通过新建、删除重建和本机隧道启停。已录指纹时通过密码确认保存，取消后列表不变。[未设密码时](../analysis/2026-12-27-wave3-p15-second-finger-and-app-auth-audit.md#69-移动用户读取设备状态)允许后直接保存，拒绝后列表不变。反馈应用待验 | 🔍 未验证/待确认 |
+| [S38](../analysis/annibale-uefi-build.md#7-poco-f8-pro-的启动镜像与槽位识别2026-12-28) | [#80](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/80#issuecomment-8158445770) 全球版 POCO F8 Pro 在 `v0.3.9` 通过 `loader-shell-v3` 临时引导与 `--header-version 3` 驻留刷入验收（菜单正确显示 `iOS Slot B` / `Android Slot A` 且 `Boot Android` 直接返回 Android）；K90 v1 驻留刷入已随 `v0.3.10` 验证通过 | 已归档 |
 | [S32](system.md#3-已解决归档) | [#16](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/16) 还原所有设置后进度条停滞：FrontBoard 重启路径、`com.apple.seld` 屏蔽与还原后引导偏好已修复（`b5b64c4`／`4274585`），K90 验证 `com.apple.seld` 零残留 | 已归档 |
 | [S35](system.md#3-已解决归档) | [#60](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/60) APFS 共享 extent 写时复制克隆（`175179f7`／`e5fbea9`），Wave 3／4 三轮真机累计 15,535 次提交零失败零 EIO，2053 MiB 克隆 23.7 ms | 已归档 |
 | [S36](system.md#3-已解决归档) | [#61](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/61) `mobileassetd` 与 `cryptexd` 在 `libimage4` 初始化时崩溃已修复（`a3147b27`／`f24139c`） | 已归档 |
 | [S37](system.md#2-可选择的后续事项) | Wave 22／25 K90 验证 `LIST_JB_DAEMONS`、`SET_SAFEMODE`、`RESPRING` 与 USB／本地 IPA 预检页；Wave 27（`c1b769c`）合入 4 项无根插件注入修复，Wave 29～32（`44df1c2`）K90 完成 `settings.plist` `v1 -> v2` 稀疏迁移（`1,945 B -> 335 B`）；余空白前缀在线安装 Sileo、动态注入与清除复核 | 待验收 |
-| [S34](system.md) | 后台写入与重新锁屏读写已通过，Wave 3 合入 `MiniACM`／`MiniAKSRefKey` 生物认证 ACL（`5c932a39`）；余受保护钥匙串项目实机复核 | 待验收 |
+| [S34](system.md) | 后台写入、重新锁屏后读写和[密码验证后读取受保护钥匙串项目](../analysis/2026-12-27-wave3-p15-second-finger-and-app-auth-audit.md#67-补齐容量统计后的真机回归)已通过。生物识别保护项的指纹认证和跨重启读取待验 | 🔍 未验证/待确认 |
 | [S33](system.md#3-已解决归档) | K90 已通过锁屏密码设置、改密与电源键再次锁屏验收，保护范围见 [S33 分析](../analysis/2026-12-19-s33-passcode-ratchet.md) | 已归档 |
 | [S31](system.md#3-已解决归档) | 确认与 P14 接近服务属性 RPC 超时同源；用户态 `707e95f` 拆分 HID 回调队列与传感器轮询队列后，K90 全轮零 `10004003` 超时且桌面和显示服务无重启 | 已归档 |
 | [S1](system.md) | 普通退出刷新已验收；Wave 29（`4c88e4f6`）补齐 `apfs_warm()` 重试重臂、`apfs_wtx_poison()` 全量回滚、`MNT_RDONLY` 传播与 `test-apfs-fault-injection.py`（Wave 30／32 K90 零 APFS 错误）；真实测试卷仍需分开验证 drain 超时与 checkpoint 介质错误 | 待验收 |
@@ -163,7 +168,7 @@
 | [S13](system.md) | 裁剪系统卷引起的 Spotlight 崩溃已归档；仅余 ScreenContinuity 功能验证 | 待验收 |
 | [S15](system.md) | 键盘选择、Wi-Fi 重连及八个图标位置跨重启通过，实际通知投递与显示待验 | 待验收 |
 | [S16](system.md) | 中文界面、原六语种字体与日历通知权限已验收 | 已归档 |
-| [S16（首选语言）](../analysis/rootfs-strategy.md#62-英文首选语言在-springboard-启动时被改写2026-12-28) | #80 首选语言与地区保留的宿主回归成功。待分别选择英文和简体中文，重启桌面与整机后核对语言顺序、地区和系统界面 | 待验收 |
+| [S16（首选语言）](../analysis/rootfs-strategy.md#62-英文首选语言在-springboard-启动时被改写2026-12-28) | [#80](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/80#issuecomment-8158445770) 全球版 POCO F8 Pro 升级 `v0.3.9` 后切换英文并重启 iOS，英文系统界面与语言偏好保留，修复完成 | 已归档 |
 | [S4](system.md) | 原生应用卸载和重装已验收 | 已归档 |
 | [S14](system.md) | TrollStore 卸载重装已验；只保留真实多个应用共用容器的验收 | 待验收 |
 | [S10](system.md) | 五条 System/Data/Preboot 路径文件身份往返通过 | 已归档 |
@@ -220,7 +225,7 @@
 | UX-15 | TrollStore 等待确认后安装返回 166：`e5fbea9`（`3a20766`）启用原地打开并通过 K90 立即／取消／等待 125 s 三组回归（零 166 报错），Wave 5 Track I7 补充 `ipa-preflight.py` 与诊断导出 | [原地打开与确认期间的文件访问](../analysis/2026-11-30-ro-freeze-sample-analysis.md#73-原地打开与确认期间的文件访问) | 已归档 |
 | P19（SDR 调光） | 设置转场短暗与低亮度滑块异常按历史修复记录和用户确认归档。HBM 与面板硬件渐变继续按 P19 跟踪 | [根因与修复](../plan/2026-11-06-issues-and-followup.md#14-进入设置子页面时背光短暂变暗再恢复与低亮度滑块线性区间) · [滑块回归](../progress/2026-11-10-arch-review-execution.md#4-屏幕高亮度与控制中心滑块低位不同步的根因与修复方案) | 已归档 |
 | P1（解锁亮度） | 历史解锁亮度重置已修；40.513 nits 跨两次重启和解锁保留 | [原场景与验收](../plan/2026-11-16-followup.md) | 已归档 |
-| P1（POCO F8 Pro） | #80 重启后亮度重置。待核对正常重启前后的两项背光值、NVRAM bank 代数和解锁后亮度。SpringBoard 读不到 `annibale-bl-restored=true` 时会将亮度偏好写为 1.0 | [背光保存](../analysis/2026-11-16-persistent-nvram.md#5-背光) · [启动时的亮度设置](../../hackios-xnu-userland/userland/src/inject/inject_sb26_loc.inc) | 待确认 |
+| P1（POCO F8 Pro） | [#80](https://github.com/iola1999/hackios-redmi-k90-annibale/issues/80#issuecomment-8158445770) 升级 `v0.3.9` 后，屏幕亮度与语言偏好在重启 iOS 后均保留，此前 `v0.3.6` 每次重启重置亮度的问题已消除 | [背光保存](../analysis/2026-11-16-persistent-nvram.md#5-背光) · [启动时的亮度设置](../../hackios-xnu-userland/userland/src/inject/inject_sb26_loc.inc) | 已归档 |
 | P19（开机抖动） | 已修复并通过开机与交互真机验收；现行内核含 `c89bca38`，DCS 读回 8/8 匹配 | [真机验收](../progress/2026-11-27-batch8-opening.md#5-b5r24-判决11-27-凌晨flipwd13-组合轮) | 已归档 |
 | G33（已修复场景） | Safari 新建标签页整屏闪烁、长按菜单收起黑块和后摄预览黑白闪已在 s2d 逐项确认消失。G33 继续跟踪残余大块分配失败 | [批 29 真机结果](../progress/2026-11-29-batch29-results.md#4-gpu-地址空间耗尽后摄预览闪烁长按菜单黑块safari-闪烁) | 已归档 |
 | P5/P17（开关与发现） | 核对设置和控制中心的蓝牙状态在冷启动及多次关开后是否一致；单独验证 AirDrop「所有人」的状态变化和真实 iPhone 发现 | [历史复核](../analysis/2026-11-08-issue-reassessment.md) · [开关实测](../progress/2026-11-05-bluetooth-persistence-brightness.md) | 待验收 |

@@ -114,7 +114,9 @@ BUNDLED_TOOLS = ["tools/release/assemble.py", "tools/release/localfiles.py", "to
                  "hackios-xnu-kernel/tools/camsensor_v5.py", "hackios-xnu-kernel/tools/camtuning.py",
                  "hackios-xnu-kernel/tools/userdata-dual-carve.py",
                  "hackios-xnu-kernel/tools/usb_inject.py", "hackios-xnu-kernel/tools/usb_macho.py", USB_BIND,
-                 "hackios-xnu-userland/tools/apfs/mkapfs.py", "hackios-xnu-userland/ios26/full-system.py",
+                 "hackios-xnu-userland/tools/apfs/mkapfs.py", "hackios-xnu-userland/tools/apfs/apfs.py",
+                 "hackios-xnu-userland/tools/apfs/apfs_reader.py", "hackios-xnu-userland/tools/apfs/apfs_super.py",
+                 "hackios-xnu-userland/ios26/full-system.py",
                  *(script for script, _ in localfiles.PATCHERS.values()),
                  "hackios-xnu-kernel/prebuilt/avb/avbtool.py",
                  "hackios-xnu-userland/tools/apfs/annfs-to-apfs.py", "hackios-xnu-userland/tools/apfs/build-apfsck.sh",
@@ -534,7 +536,7 @@ def verify_app_pack(packed, source_root, flashboot=None):
             require(userland / rel, record["sources"], rel)
         try:
             with zipfile.ZipFile(control_ipa) as archive:
-                for name in ("packages.json", "NOTICE.txt"):
+                for name in ("packages.json", "irisin.json", "NOTICE.txt"):
                     rel = f"userland/src/bootstrap/{name}"
                     resource = archive.read(f"Payload/AnnibaleControl.app/{name}")
                     if localfiles.sha256(resource) != record["sources"][rel]:

@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 JOB = "com.annibale.settingsd.plist"
+IRISIN_JOB = "wiki.qaq.irisind.plist"
 DAEMON_TARGET = "annibale-settingsd"
 APP_TARGET = "annibale_control"
 TWEAKS_TARGET = "libannibale-tweaks.dylib"
@@ -17,6 +18,7 @@ IPA_PATHS = {"/share", IPA_PATH, IMPORTER_PATH, TWEAKS_PATH}
 SOURCES = [
     "userland/control_ipa.py",
     "userland/com.annibale.settingsd.plist",
+    "userland/" + IRISIN_JOB,
     "userland/src/apps/annibale_settings_core.h",
     "userland/src/apps/annibale_settings_catalog.inc",
     "userland/src/apps/annibale_settings_core.c",
@@ -26,6 +28,7 @@ SOURCES = [
     "userland/src/apps/annibale_builtin_app.h",
     "userland/src/apps/annibale_builtin_app.c",
     "userland/src/apps/annibale_safemode.h",
+    "userland/src/apps/annibale_roothide.inc",
     "userland/src/apps/annibale_directory.inc",
     "userland/src/apps/annibale_safemode.c",
     "userland/src/apps/annibale_jb_daemons.h",
@@ -39,6 +42,7 @@ SOURCES = [
     "userland/src/apps/annibale_fod_render.h",
     "userland/src/apps/annibale_usbc_parse.h",
     "userland/src/apps/annibale_ipa_preflight.h",
+    "userland/src/apps/control_app_l10n.h",
     "userland/src/apps/control_app_client.h",
     "userland/src/apps/control_app_client.m",
     "userland/src/apps/control_app_fod_vc.m",
@@ -49,13 +53,19 @@ SOURCES = [
     "userland/src/apps/control_app_usb_vc.m",
     "userland/src/apps/control_app_ipa_vc.m",
     "userland/src/apps/control_app_download.inc",
+    "userland/src/apps/control_app_irisin.inc",
     "userland/src/apps/control_app_overlay.inc",
     "userland/src/apps/control_app_power.inc",
     "userland/src/apps/control_app_main.m",
     "userland/src/apps/control_app.plist",
     "userland/src/apps/control_app.entitlements",
+    "userland/src/apps/control_l10n/en.lproj/InfoPlist.strings",
+    "userland/src/apps/control_l10n/en.lproj/Localizable.strings",
+    "userland/src/apps/control_l10n/zh-Hans.lproj/InfoPlist.strings",
+    "userland/src/apps/control_l10n/zh-Hans.lproj/Localizable.strings",
     *["userland/src/bootstrap/" + name for name in (
-        "build.sh", "packages.json", "archive.go", "metadata.go", "install.go", "go.mod", "go.sum", "NOTICE.txt",
+        "ellekit.gpg", "havoc.gpg", "chariz.gpg", "memo.gpg",
+        "build.sh", "packages.json", "irisin.json", "irisin.go", "irisin_service.go", "roothide.go", "archive.go", "metadata.go", "install.go", "go.mod", "go.sum", "NOTICE.txt",
     )],
 ]
 

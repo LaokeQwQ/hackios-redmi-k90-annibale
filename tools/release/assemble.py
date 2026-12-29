@@ -25,10 +25,12 @@ import json
 import os
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import zlib
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -270,6 +272,44 @@ def check_wifi_mac_input(manifest, path):
         raise SystemExit("this release predates factory Wi-Fi address import")
 
 
+def verify_root_image(image, volume, entries):
+    """Check the metadata the APFS writer actually stored, independently of firmware and zlib."""
+    import apfs
+
+    def describe(kind, value):
+        return f"link -> {value!r}" if kind == "link" else f"{kind} {value:04o}"
+
+    # localfiles.tree normalizes link permissions across hosts. Compare the target for links.
+    expected = {rel: (kind, target if kind == "link" else mode) for rel, kind, mode, target in entries}
+    expected[""] = ("dir", 0o755)
+    kinds = {stat.S_IFDIR: "dir", stat.S_IFREG: "file", stat.S_IFLNK: "link"}
+
+    def check(rel, inode):
+        want = expected.pop(rel, None)
+        if inode is None:
+            raise SystemExit(f"{image}: /{rel}: missing inode")
+        kind = kinds.get(stat.S_IFMT(inode.mode), "unknown")
+        value = stat.S_IMODE(inode.mode)
+        if kind == "link":
+            target = inode.symlink_target_bytes()
+            value = os.fsdecode(target) if target is not None else None
+        if (kind, value) != want:
+            wanted = describe(*want) if want else "absent"
+            raise SystemExit(f"{image}: /{rel}: expected {wanted}, got {describe(kind, value)}")
+
+    try:
+        with closing(apfs.Container(str(image))) as container:
+            vol = apfs.pick_volume(container, volume)
+            check("", vol.inode(apfs.ROOT_DIR_INO_NUM))
+            for path, _, fid, _ in apfs.walk(vol, apfs.ROOT_DIR_INO_NUM):
+                check(path[1:], vol.inode(fid))
+    except apfs.ApfsError as error:
+        raise SystemExit(f"{image}: cannot verify APFS metadata: {error}") from None
+    if expected:
+        rel = next(iter(expected))
+        raise SystemExit(f"{image}: /{rel}: expected {describe(*expected[rel])}, got missing entry")
+
+
 def build(args):
     manifest, recipes = load_release()
     check_wifi_mac_input(manifest, args.wifi_mac_file)
@@ -328,6 +368,7 @@ def build(args):
         root_image = work / "root.apfs"
         run([sys.executable, U / "tools/apfs/mkapfs.py", "-z", "--plain", "fw", "-o", root_image,
              f"{manifest['volume']}={staging}"], stdout=subprocess.DEVNULL)
+        verify_root_image(root_image, manifest["volume"], entries)
 
         package_root.verify_image(root_image, manifest["volume"], staging, entries, legacy=legacy)
         expected = manifest["expected"]

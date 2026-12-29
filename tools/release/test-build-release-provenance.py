@@ -358,7 +358,7 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
 
             def write_ipa(omit=None, stale=None):
                 with zipfile.ZipFile(control_ipa, "w") as archive:
-                    for name in ("packages.json", "NOTICE.txt"):
+                    for name in ("packages.json", "irisin.json", "NOTICE.txt"):
                         if name != omit:
                             data = sources["userland/src/bootstrap/" + name].read_bytes()
                             archive.writestr("Payload/AnnibaleControl.app/" + name, b"old" if name == stale else data)
@@ -655,6 +655,10 @@ class BuildReleaseProvenanceTest(unittest.TestCase):
             (root / "etc/inject.conf").write_text("/annibale/lib/libannibale-statusbar.dylib " + ("A" * 4096) + "\n")
             with self.assertRaises(SystemExit):
                 BR.verify_release_root(root)
+
+    def test_root_image_reader_bundled_for_assemble(self):
+        for module in ("apfs.py", "apfs_reader.py", "apfs_super.py"):
+            self.assertIn(f"hackios-xnu-userland/tools/apfs/{module}", BR.BUNDLED_TOOLS)
 
     def test_boot_defaults_header_bundled_for_mkstandalone(self):
         # assemble.py runs mkstandalone.py from the release tree, which reads this header there

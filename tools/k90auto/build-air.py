@@ -151,8 +151,10 @@ def main():
 
     exports = subprocess.run(["/usr/bin/nm", "-gU", str(OUT)],
                              capture_output=True, text=True, check=True).stdout
-    assert any(line.split()[-1:] == ["_rwa_compute_get_reflection"]
-               for line in exports.splitlines()), "compute reflection query is missing from the AIR library"
+    required = {"_rwa_compute_get_reflection", "_rwa_texture_create_memoryless",
+                "_rwa_texture_from_padded_surface"}
+    missing = required - {line.split()[-1] for line in exports.splitlines() if line.strip()}
+    assert not missing, f"AIR library is missing exports: {sorted(missing)}"
 
     text = strings(OUT)
     record.update({
