@@ -26,6 +26,25 @@ class PackageHakiosTest(unittest.TestCase):
             self.assertLess(len(raw), 4095, f"etc/inject.conf too large: {len(raw)} bytes")
             self.assertIn("/annibale/lib/libannibale-store26.dylib", pkg.INJECT)
             self.assertIn("/annibale/lib/libannibale-fp26.dylib", pkg.INJECT)
+            self.assertIn("/annibale/lib/libannibale-chrono26.dylib chronod", pkg.INJECT)
+
+    def test_source_files_and_build_sh_parity(self):
+        ul = ROOT / "hackios-xnu-userland"
+        srcs = set(package_hakios.source_files(ul))
+        self.assertIn("userland/src/inject/inject_chrono26.c", srcs)
+        self.assertIn("userland/src/inject/inject_posterboard_gallery.inc", srcs)
+        build_sh = (ul / "userland/build.sh").read_text(encoding="utf-8")
+        for needle in (
+            "libannibale-store26.dylib",
+            "libannibale-fp26.dylib",
+            "libannibale-chrono26.dylib",
+            "CA_DISABLE_FILTER_MERGING",
+        ):
+            self.assertIn(needle, build_sh)
+        init_mount = (ul / "userland/src/boot/init_mount.inc").read_text(encoding="utf-8")
+        self.assertIn("/bin/annibale_anisetted", init_mount)
+        self.assertIn("/private/var/hakios/anisette_url.txt", init_mount)
+        self.assertIn("/private/var/hakios/.anisette_disabled", init_mount)
 
     def test_landscape_cc_env_and_staging_gating(self):
         with tempfile.TemporaryDirectory() as td:
@@ -47,11 +66,16 @@ class PackageHakiosTest(unittest.TestCase):
                 self.assertEqual(on_disk["EnvironmentVariables"]["CA_DISABLE_FILTER_MERGING"], "1")
                 self.assertEqual(cache["LaunchDaemons"]["/System/Library/LaunchDaemons/" + name], on_disk)
 
-            # Stage only annibale_mtpd + dylibs; anisetted/nacd plists must stay omitted when binaries are absent.
+            # Stage annibale_mtpd + dylibs (including chrono26); anisetted/nacd plists stay omitted when absent.
             fake_obj = Path(td) / "obj"
             fake_obj.mkdir()
             products = {}
-            for name in (package_hakios.MTP_BIN, package_hakios.STORE26_DYLIB, package_hakios.FP26_DYLIB):
+            for name in (
+                package_hakios.MTP_BIN,
+                package_hakios.STORE26_DYLIB,
+                package_hakios.FP26_DYLIB,
+                package_hakios.CHRONO26_DYLIB,
+            ):
                 p = fake_obj / name
                 p.write_bytes(b"fake")
                 products[name] = p
@@ -61,9 +85,24 @@ class PackageHakiosTest(unittest.TestCase):
             )
             self.assertIn("/bin/annibale_mtpd", staged["files"])
             self.assertIn("/lib/libannibale-store26.dylib", staged["files"])
+            self.assertIn("/lib/libannibale-chrono26.dylib", staged["files"])
             self.assertEqual(staged["jobs"], [package_hakios.MTP_JOB])
             self.assertFalse((ld / package_hakios.ANISETTE_JOB).exists())
             self.assertFalse((ld / package_hakios.NACD_JOB).exists())
+
+            # When anisetted + nacd binaries ARE staged, both LaunchDaemon plists are emitted.
+            for name in (package_hakios.ANISETTE_BIN, package_hakios.NACD_BIN):
+                p = fake_obj / name
+                p.write_bytes(b"fake")
+                products[name] = p
+            staged2 = package_hakios.stage_all(
+                ROOT / "hackios-xnu-userland", dest, products, cache,
+                lambda n: "/System/Library/LaunchDaemons/" + n,
+            )
+            self.assertIn(package_hakios.ANISETTE_JOB, staged2["jobs"])
+            self.assertIn(package_hakios.NACD_JOB, staged2["jobs"])
+            self.assertTrue((ld / package_hakios.ANISETTE_JOB).is_file())
+            self.assertTrue((ld / package_hakios.NACD_JOB).is_file())
 
     def test_jetsam_v57_full_table_overrides(self):
         # Full table (>10 daemons) triggers V57 App.Override.Global and daemon overrides.

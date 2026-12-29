@@ -9,9 +9,11 @@ import sys
 
 ENABLED = os.environ.get("HAKIOS_STORE26", "1") == "1"
 MTP_ENABLED = os.environ.get("HAKIOS_MTP", "1") == "1"
+CHRONO_ENABLED = os.environ.get("HAKIOS_CHRONO26", "1") == "1"
 
 STORE26_DYLIB = "libannibale-store26.dylib"
 FP26_DYLIB = "libannibale-fp26.dylib"
+CHRONO26_DYLIB = "libannibale-chrono26.dylib"
 MTP_BIN = "annibale_mtpd"
 ACCOUNTCTL_BIN = "annibale_accountctl"
 FPDEC_BIN = "annibale_fpdec"
@@ -38,6 +40,8 @@ FP26_PROCESSES = (
     "com.apple.DocumentManager.Service"
 )
 
+CHRONO26_PROCESSES = "chronod"
+
 # Landscape Control Center / Notification Center blur filter fix (ported from ref-nx789j).
 LANDSCAPE_CC_JOBS = (
     "com.apple.backboardd.plist",
@@ -47,21 +51,28 @@ LANDSCAPE_CC_JOBS = (
 
 COMPILE_TARGETS = (
     *((STORE26_DYLIB, FP26_DYLIB, ACCOUNTCTL_BIN, FPDEC_BIN) if ENABLED else ()),
+    *((CHRONO26_DYLIB,) if CHRONO_ENABLED else ()),
     *((MTP_BIN,) if MTP_ENABLED else ()),
 )
 
 
 def inject_lines() -> str:
-    if not ENABLED:
-        return ""
-    return (
-        f"/annibale/lib/{STORE26_DYLIB} {STORE26_PROCESSES}\n"
-        f"/annibale/lib/{FP26_DYLIB} {FP26_PROCESSES}\n"
-    )
+    lines = []
+    if ENABLED:
+        lines.append(f"/annibale/lib/{STORE26_DYLIB} {STORE26_PROCESSES}\n")
+        lines.append(f"/annibale/lib/{FP26_DYLIB} {FP26_PROCESSES}\n")
+    if CHRONO_ENABLED:
+        lines.append(f"/annibale/lib/{CHRONO26_DYLIB} {CHRONO26_PROCESSES}\n")
+    return "".join(lines)
 
 
 def source_files(src_root: Path) -> list[str]:
     out = []
+    pb_gal = src_root / "userland/src/inject/inject_posterboard_gallery.inc"
+    if pb_gal.is_file():
+        out.append("userland/src/inject/inject_posterboard_gallery.inc")
+    if CHRONO_ENABLED and (src_root / "userland/src/inject/inject_chrono26.c").is_file():
+        out.append("userland/src/inject/inject_chrono26.c")
     if ENABLED:
         for rel_dir, pat in (
             ("userland/src/inject", "inject_store26*"),
