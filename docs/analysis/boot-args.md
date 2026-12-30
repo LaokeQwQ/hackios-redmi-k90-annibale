@@ -82,7 +82,7 @@
 | `bb_radio_diag` | `iokit/Kernel/AnnibaleBasebandClients.inc` |
 | `bb_sim_activation` | `iokit/Kernel/AnnibaleBasebandClients.inc` |
 | `bb_wds_selftest` | `iokit/Kernel/AnnibaleBasebandClients.inc` |
-| `boot_defaults` | `bsd/dev/annibale/annibale_jpeg_dev.inc`、`iokit/Kernel/MiniFramebufferPCC.inc`、`pexpert/gen/bootargs.c` |
+| `boot_defaults` | `bsd/dev/annibale/annibale_jpeg_dev.inc`、`bsd/dev/annibale/annibale_nfc.c`、`iokit/Kernel/MiniFramebufferPCC.inc`、`pexpert/gen/bootargs.c` |
 | `boot_epoch` | `bsd/dev/annibale/annibale_ufs_rw.inc` |
 | `bootcpu` | `osfmk/arm64/loader_return.c` |
 | `bt` | `bsd/dev/annibale/annibale_bt_hci.c`、`bsd/dev/mhi/mhi_pcie.c` |

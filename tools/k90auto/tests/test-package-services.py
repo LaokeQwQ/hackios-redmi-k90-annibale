@@ -161,7 +161,10 @@ def exercise(root, source):
             assert plistlib.loads(bodies[key.removeprefix("/System/Library")]) == job
             label = job["Label"]
             assert job.get("MachServices") == originals[label].get("MachServices")
-            assert "RunAtLoad" not in job
+            if label == diag.POWER_JOB and env.get("POWERLOG_TRIAL") == "1":
+                assert job.get("RunAtLoad") is True
+            else:
+                assert "RunAtLoad" not in job
             if label == CONFIG and env.get("USB_DEVICE_EVENTS") == "1":
                 assert job["KeepAlive"] is True
             elif label == diag.POWER_EXTENDED and env.get("POWERLOG_TRIAL") == "1":
@@ -272,6 +275,7 @@ def exercise(root, source):
         check_damage(diag.POWER_EXTENDED, lambda j: j.update(KeepAlive=policy), "PowerLog path", all_on)
     check_damage(diag.POWER_EXTENDED, lambda j: j.pop("KeepAlive"), "PowerLog path", all_on)
     check_damage(diag.POWER_JOB, lambda j: j.update(LaunchEvents={"other": {}}), "PowerLog events", all_on)
+    check_damage(diag.POWER_JOB, lambda j: j.pop("RunAtLoad"), "PowerLog RunAtLoad", all_on)
     for label, (_, _, _, endpoints) in diag.POWER_PROVIDERS.items():
         check_damage(label, lambda j: j.update(Program="/unexpected"), "power service program", all_on)
         check_damage(label, lambda j: j.update(ProgramArguments=["/unexpected"]), "power service program", all_on)

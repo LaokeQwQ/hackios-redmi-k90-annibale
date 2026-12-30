@@ -19,10 +19,12 @@ ACCOUNTCTL_BIN = "annibale_accountctl"
 FPDEC_BIN = "annibale_fpdec"
 ANISETTE_BIN = "annibale_anisetted"
 NACD_BIN = "annibale_nacd"
+NFCD_BIN = "annibale_nfcd"
 
 MTP_JOB = "com.annibale.mtpd.plist"
 ANISETTE_JOB = "com.annibale.anisetted.plist"
 NACD_JOB = "com.annibale.nacd.plist"
+NFCD_JOB = "com.annibale.nfcd.plist"
 
 STORE26_PROCESSES = (
     "Weather WeatherWidget weatherd AppStore appstored amsaccountsd amsengagementd "
@@ -53,6 +55,7 @@ COMPILE_TARGETS = (
     *((STORE26_DYLIB, FP26_DYLIB, ACCOUNTCTL_BIN, FPDEC_BIN) if ENABLED else ()),
     *((CHRONO26_DYLIB,) if CHRONO_ENABLED else ()),
     *((MTP_BIN,) if MTP_ENABLED else ()),
+    NFCD_BIN,
 )
 
 
@@ -90,15 +93,27 @@ def source_files(src_root: Path) -> list[str]:
                 out.append(str(p.relative_to(src_root)).replace("\\", "/"))
         if (src_root / "userland/src/services" / MTP_JOB).is_file():
             out.append(f"userland/src/services/{MTP_JOB}")
+    for p in sorted((src_root / "userland/src/services").glob("annibale_nfcd*")):
+        if p.is_file():
+            out.append(str(p.relative_to(src_root)).replace("\\", "/"))
+    if (src_root / "userland/src/services" / NFCD_JOB).is_file():
+        out.append(f"userland/src/services/{NFCD_JOB}")
     return out
 
 
-def _sign_adhoc(path: Path) -> None:
+def _sign_adhoc(path: Path, entitlements: Path | None = None) -> None:
     if sys.platform == "darwin":
-        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True)
+        cmd = ["/usr/bin/codesign", "--force", "--sign", "-"]
+        if entitlements and entitlements.is_file():
+            cmd += ["--entitlements", str(entitlements)]
+        cmd.append(str(path))
+        subprocess.run(cmd, check=True)
     else:
         ldid = os.environ.get("LDID", "ldid")
-        subprocess.run([ldid, "-S", str(path)], check=True)
+        if entitlements and entitlements.is_file():
+            subprocess.run([ldid, f"-S{entitlements}", str(path)], check=True)
+        else:
+            subprocess.run([ldid, "-S", str(path)], check=True)
 
 
 def _cxx_base(arch: str, src_root: Path) -> list[str]:
@@ -175,7 +190,8 @@ def _maybe_build_optional_daemons(
         ]
         with (out_dir / f"{NACD_BIN}.build.log").open("w") as log:
             subprocess.run(cmd, stdout=log, stderr=log, check=True, cwd=src_root)
-        _sign_adhoc(out_bin)
+        nacd_ent = services / "annibale_nacd.entitlements"
+        _sign_adhoc(out_bin, nacd_ent if nacd_ent.is_file() else None)
         out_bin.chmod(0o755)
         products[NACD_BIN] = out_bin
         commands[NACD_BIN] = cmd
@@ -217,7 +233,7 @@ def stage_all(src_root: Path, dest: Path, products: dict[str, Path], cache: dict
 
     # Stage LaunchDaemon plists only when their /annibale/bin binary exists in dest.
     service_dir = src_root / "userland/src/services"
-    candidates = []
+    candidates = [(NFCD_JOB, NFCD_BIN)]
     if MTP_ENABLED:
         candidates.append((MTP_JOB, MTP_BIN))
     if ENABLED:

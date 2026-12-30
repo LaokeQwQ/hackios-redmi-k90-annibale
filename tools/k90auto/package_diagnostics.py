@@ -262,6 +262,10 @@ def verify_service_trials(trials, cache, read_body):
             raise ValueError(f"{label}: no Mach services")
         prohibited = {"RunAtLoad", "StartInterval", "StartCalendarInterval",
                       "StartOnMount", "QueueDirectories", "WatchPaths"}
+        if trials["powerlog_trial"] and label == POWER_JOB:
+            if job.get("RunAtLoad") is not True:
+                raise ValueError(f"{label}: missing PowerLog RunAtLoad")
+            prohibited.discard("RunAtLoad")
         if trials["powerlog_trial"] and label == POWER_EXTENDED:
             policy = job.get("KeepAlive")
             state = policy.get("PathState") if isinstance(policy, dict) else None
